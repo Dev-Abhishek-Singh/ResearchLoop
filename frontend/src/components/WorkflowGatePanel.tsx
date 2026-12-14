@@ -1,6 +1,21 @@
-import { useEffect, useState } from "react";
-import { CheckCircle2, Loader2 } from "lucide-react";
-import type { WorkflowStatus } from "../types";
+import { useEffect, useMemo, useState } from "react";
+import { CheckCircle2, FileCheck2, Loader2, Search, ShieldAlert } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Textarea } from "@/components/ui/textarea";
+import type { WorkflowStatus } from "@/types";
 
 interface Props {
   workflow: WorkflowStatus;
@@ -30,6 +45,7 @@ export function WorkflowGatePanel({ workflow, busy, onResume }: Props) {
 
   const [queriesText, setQueriesText] = useState("");
   const [targetPapers, setTargetPapers] = useState(15);
+  const [paperFilter, setPaperFilter] = useState("");
   const [selectedPaperIds, setSelectedPaperIds] = useState<number[]>([]);
   const [selectedGapId, setSelectedGapId] = useState<number | null>(null);
 
@@ -49,12 +65,27 @@ export function WorkflowGatePanel({ workflow, busy, onResume }: Props) {
         .slice(0, target)
         .map((p) => p.id);
       setSelectedPaperIds(defaults);
+      setPaperFilter("");
     } else if (workflow.pending_gate === "approve_gap") {
       const gaps = (payload.gaps ?? []) as CandidateGapOption[];
       const preferred = gaps.find((g) => g.status === "candidate") ?? gaps[0];
       setSelectedGapId(preferred ? preferred.id : null);
     }
   }, [workflow.pending_gate, workflow.interrupt_payload]);
+
+  const rawPapers = (payload.papers ?? []) as CandidatePaperOption[];
+  const filteredPapers = useMemo(() => {
+    const q = paperFilter.trim().toLowerCase();
+    if (!q) {
+      return rawPapers;
+    }
+    return rawPapers.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.source.toLowerCase().includes(q) ||
+        String(p.year ?? "").includes(q),
+    );
+  }, [rawPapers, paperFilter]);
 
   if (!workflow.paused || !workflow.pending_gate) {
     return null;
@@ -66,203 +97,300 @@ export function WorkflowGatePanel({ workflow, busy, onResume }: Props) {
       scope_notes?: string;
     };
     return (
-      <div className="rounded-xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div>
-            <span className="text-xs font-semibold uppercase tracking-wide text-amber-800">
-              Gate 1 · Approval Required
-            </span>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Review Research Plan & Search Queries
-            </h2>
+      <Card className="border-amber-500/40 bg-card shadow-xs">
+        <CardHeader className="border-b border-border/70">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Badge
+                  variant="outline"
+                  className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                >
+                  Gate 1 · Human Approval
+                </Badge>
+                <span className="text-xs text-muted-foreground">
+                  Checkpointed thread `{workflow.thread_id}`
+                </span>
+              </div>
+              <CardTitle className="text-base">
+                Review Search Queries & Corpus Scope
+              </CardTitle>
+              {plan.refined_question && (
+                <CardDescription className="max-w-3xl text-xs leading-relaxed">
+                  {plan.refined_question}
+                  {plan.scope_notes ? ` — ${plan.scope_notes}` : ""}
+                </CardDescription>
+              )}
+            </div>
+
+            <Button
+              disabled={busy}
+              onClick={() => {
+                const queries = queriesText
+                  .split("\n")
+                  .map((q) => q.trim())
+                  .filter(Boolean);
+                void onResume({
+                  search_queries: queries,
+                  target_papers: targetPapers,
+                });
+              }}
+            >
+              {busy ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <CheckCircle2 />
+              )}
+              Approve Plan & Discover
+            </Button>
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              const queries = queriesText
-                .split("\n")
-                .map((q) => q.trim())
-                .filter(Boolean);
-              void onResume({
-                search_queries: queries,
-                target_papers: targetPapers,
-              });
-            }}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-          >
-            {busy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4" />
-            )}
-            Approve Plan & Discover Papers
-          </button>
-        </div>
+        </CardHeader>
 
-        {plan.refined_question && (
-          <p className="mt-2 text-sm text-slate-700">
-            <span className="font-medium">Refined scope:</span>{" "}
-            {plan.refined_question} — {plan.scope_notes}
-          </p>
-        )}
-
-        <div className="mt-4 grid gap-4 md:grid-cols-3">
-          <div className="md:col-span-2">
-            <label className="block text-xs font-medium text-slate-700">
-              Search queries (one per line)
-            </label>
-            <textarea
+        <CardContent className="grid gap-4 md:grid-cols-4">
+          <div className="space-y-1.5 md:col-span-3">
+            <Label htmlFor="gate-queries" className="text-xs">
+              Academic search queries (one per line)
+            </Label>
+            <Textarea
+              id="gate-queries"
               rows={4}
               value={queriesText}
               onChange={(e) => setQueriesText(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm font-mono"
+              className="font-mono text-xs"
             />
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700">
+          <div className="space-y-1.5">
+            <Label htmlFor="gate-target-papers" className="text-xs">
               Target papers
-            </label>
-            <input
+            </Label>
+            <Input
+              id="gate-target-papers"
               type="number"
               min={1}
               max={30}
               value={targetPapers}
               onChange={(e) => setTargetPapers(Number(e.target.value) || 15)}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"
+              className="tabular-nums"
             />
+            <p className="text-[11px] leading-snug text-muted-foreground">
+              Balances free-tier Gemini claim extraction calls against corpus breadth.
+            </p>
           </div>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
     );
   }
 
   if (workflow.pending_gate === "approve_papers") {
-    const papers = (payload.papers ?? []) as CandidatePaperOption[];
     const toggle = (id: number) => {
       setSelectedPaperIds((prev) =>
         prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
       );
     };
+    const selectAllWithPdf = () => {
+      setSelectedPaperIds(
+        rawPapers.filter((p) => Boolean(p.pdf_url)).map((p) => p.id),
+      );
+    };
 
     return (
-      <div className="rounded-xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <span className="text-xs font-semibold uppercase tracking-wide text-amber-800">
-              Gate 2 · Approval Required
-            </span>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Select Papers for PDF Extraction & Claim Verification (
-              {selectedPaperIds.length} selected / {papers.length} discovered)
-            </h2>
-          </div>
-          <button
-            type="button"
-            disabled={busy || selectedPaperIds.length === 0}
-            onClick={() => void onResume({ paper_ids: selectedPaperIds })}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-          >
-            {busy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4" />
-            )}
-            Approve Selected Papers & Analyze
-          </button>
-        </div>
-
-        <div className="mt-4 max-h-72 space-y-2 overflow-y-auto pr-1">
-          {papers.map((paper) => (
-            <label
-              key={paper.id}
-              className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-white p-3 hover:border-slate-400"
-            >
-              <input
-                type="checkbox"
-                checked={selectedPaperIds.includes(paper.id)}
-                onChange={() => toggle(paper.id)}
-                className="mt-1 h-4 w-4 rounded border-slate-300"
-              />
-              <div className="min-w-0 flex-1 text-sm">
-                <div className="font-medium text-slate-900">{paper.title}</div>
-                <div className="mt-0.5 flex flex-wrap gap-2 text-xs text-slate-500">
-                  <span>ID #{paper.id}</span>
-                  <span>{paper.year ?? "n.d."}</span>
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5">
-                    {paper.source}
-                  </span>
-                  <span>
-                    {paper.pdf_url ? "PDF available" : "No direct PDF URL"}
-                  </span>
-                </div>
+      <Card className="border-amber-500/40 bg-card shadow-xs">
+        <CardHeader className="border-b border-border/70">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Badge
+                  variant="outline"
+                  className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                >
+                  Gate 2 · Human Approval
+                </Badge>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {selectedPaperIds.length} of {rawPapers.length} candidates selected
+                </span>
               </div>
-            </label>
-          ))}
-        </div>
-      </div>
+              <CardTitle className="text-base">
+                Curate Candidate Corpus Before PDF Parsing
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Inspect paper metadata and PDF availability before downloading and
+                extracting verbatim claims.
+              </CardDescription>
+            </div>
+
+            <Button
+              disabled={busy || selectedPaperIds.length === 0}
+              onClick={() => void onResume({ paper_ids: selectedPaperIds })}
+            >
+              {busy ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <CheckCircle2 />
+              )}
+              Analyze {selectedPaperIds.length} Selected Papers
+            </Button>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="relative min-w-[220px] flex-1 max-w-sm">
+              <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+              <Input
+                value={paperFilter}
+                onChange={(e) => setPaperFilter(e.target.value)}
+                placeholder="Filter candidate titles..."
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={selectAllWithPdf}
+              >
+                Select All with PDF
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => setSelectedPaperIds([])}
+              >
+                Clear
+              </Button>
+            </div>
+          </div>
+
+          <ScrollArea className="h-72 rounded-lg border border-border">
+            <div className="divide-y divide-border/70">
+              {filteredPapers.map((paper) => {
+                const checked = selectedPaperIds.includes(paper.id);
+                return (
+                  <label
+                    key={paper.id}
+                    className="flex cursor-pointer items-start gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/40"
+                  >
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={() => toggle(paper.id)}
+                      className="mt-0.5"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-sm font-medium leading-snug text-foreground">
+                        {paper.title}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <span className="font-mono text-[11px]">#{paper.id}</span>
+                        <span className="tabular-nums">{paper.year ?? "n.d."}</span>
+                        <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                          {paper.source}
+                        </Badge>
+                        {paper.pdf_url ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                            <FileCheck2 className="size-3" />
+                            PDF available
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                            <ShieldAlert className="size-3" />
+                            No direct PDF URL
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </ScrollArea>
+        </CardContent>
+      </Card>
     );
   }
 
   if (workflow.pending_gate === "approve_gap") {
     const gaps = (payload.gaps ?? []) as CandidateGapOption[];
     return (
-      <div className="rounded-xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <span className="text-xs font-semibold uppercase tracking-wide text-amber-800">
-              Gate 3 · Approval Required
-            </span>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Choose Candidate Research Gap for Experiment Design
-            </h2>
-          </div>
-          <button
-            type="button"
-            disabled={busy || selectedGapId === null}
-            onClick={() => void onResume({ gap_id: selectedGapId })}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-          >
-            {busy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4" />
-            )}
-            Approve Gap & Generate Report
-          </button>
-        </div>
+      <Card className="border-amber-500/40 bg-card shadow-xs">
+        <CardHeader className="border-b border-border/70">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1">
+              <Badge
+                variant="outline"
+                className="border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+              >
+                Gate 3 · Human Approval
+              </Badge>
+              <CardTitle className="text-base">
+                Select Target Gap for Experiment & Synthesis
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Gaps marked weakened returned external hits during OpenAlex
+                counter-search.
+              </CardDescription>
+            </div>
 
-        <div className="mt-4 space-y-2">
-          {gaps.map((gap) => (
-            <label
-              key={gap.id}
-              className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-white p-3 hover:border-slate-400"
+            <Button
+              disabled={busy || selectedGapId === null}
+              onClick={() => void onResume({ gap_id: selectedGapId })}
             >
-              <input
-                type="radio"
-                name="selectedGap"
-                checked={selectedGapId === gap.id}
-                onChange={() => setSelectedGapId(gap.id)}
-                className="mt-1 h-4 w-4"
-              />
-              <div className="text-sm">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-900">
-                    {gap.title}
-                  </span>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                    {gap.status}
-                  </span>
+              {busy ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <CheckCircle2 />
+              )}
+              Approve Gap & Synthesize Report
+            </Button>
+          </div>
+        </CardHeader>
+
+        <CardContent>
+          <RadioGroup
+            value={selectedGapId !== null ? String(selectedGapId) : ""}
+            onValueChange={(val) => setSelectedGapId(Number(val))}
+            className="gap-2.5"
+          >
+            {gaps.map((gap) => (
+              <label
+                key={gap.id}
+                htmlFor={`gate-gap-${gap.id}`}
+                className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5 transition-colors hover:bg-muted/40 has-data-checked:border-foreground/50 has-data-checked:bg-muted/30"
+              >
+                <RadioGroupItem
+                  id={`gate-gap-${gap.id}`}
+                  value={String(gap.id)}
+                  className="mt-1"
+                />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-foreground">
+                      {gap.title}
+                    </span>
+                    <Badge
+                      variant={
+                        gap.status === "weakened_by_counter_search"
+                          ? "destructive"
+                          : "secondary"
+                      }
+                      className="text-[10px]"
+                    >
+                      {gap.status}
+                    </Badge>
+                  </div>
+                  <div className="font-mono text-[11px] text-muted-foreground">
+                    {gap.method_name} × {gap.dataset_name}
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {gap.why_proposed}
+                  </p>
                 </div>
-                <div className="text-xs text-slate-500">
-                  {gap.method_name} × {gap.dataset_name}
-                </div>
-                <p className="mt-1 text-slate-700">{gap.why_proposed}</p>
-              </div>
-            </label>
-          ))}
-        </div>
-      </div>
+              </label>
+            ))}
+          </RadioGroup>
+        </CardContent>
+      </Card>
     );
   }
 
