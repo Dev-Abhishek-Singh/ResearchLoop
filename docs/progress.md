@@ -33,3 +33,22 @@
 
 ### Next
 - Wait for user approval before starting Phase 2 (chunking, embeddings, and baseline RAG report).
+
+## Phase 2: Chunking, Local Embeddings, LLM Client, and Baseline RAG — Complete (2026-12-14)
+
+### Completed
+- Added `Chunk` (`chunks` with `VECTOR(384)` + HNSW `vector_cosine_ops` index) and `Report` (`reports`) in `backend/app/db.py` with Alembic migration `0003_add_chunks_and_reports.py`.
+- Implemented page-aware overlapping chunking (`chunk_text`, `chunk_pages`) in `backend/app/pdf.py`.
+- Implemented local 384-d embeddings (`BAAI/bge-small-en-v1.5` via `fastembed` on CPU), idempotent session indexing (`index_session_chunks`), and `pgvector` cosine retrieval (`retrieve_similar_chunks`) in `backend/app/embeddings.py`.
+- Implemented single-entrypoint structured Gemini wrapper (`generate_structured`) in `backend/app/llm.py` with SHA-256 disk cache, rate limiting, exponential backoff on 429, Pydantic validation, and token/latency logging.
+- Implemented plain RAG baseline (`build_baseline_prompt`, `render_baseline_markdown`, `run_baseline_rag`) in `backend/app/baseline.py` and wired `POST /sessions/{session_id}/baseline` and `GET /sessions/{session_id}/reports` in `backend/app/main.py`.
+- Added offline fixture/fake-LLM tests in `backend/tests/test_embeddings.py`, `backend/tests/test_llm.py`, and `backend/tests/test_baseline.py`.
+- Updated `docs/decisions.md` and wrote `docs/walkthrough/phase-2.md`.
+
+### Verification
+- `uv run ruff format --check .` and `uv run ruff check .`: passed.
+- `uv run pytest -v`: 23 passed.
+- Live run: `uv run alembic upgrade head` (`0002 -> 0003`), then `POST /sessions/1/baseline` (`top_k=12`) indexed `1014` chunks locally across the 15 stored papers, retrieved `12` chunks via `pgvector`, and generated report `id=1` (`gemini-3.8-flash`, `prompt_tokens=3277`, `output_tokens=844`, `56.83s`) citing `[1, 2, 3, 4, 9, 11, 12]` with database-rendered references; repeat call verified `chunks_indexed=0`, `cached=True`, `latency_seconds=0.0`.
+
+### Next
+- Wait for user approval before starting Phase 3 (claim extraction and quote verification).

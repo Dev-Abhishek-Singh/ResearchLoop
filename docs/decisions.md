@@ -62,3 +62,24 @@ Locked in `backend/uv.lock` on 2026-12-14 after checking current docs and PyPI c
 - **Choice:** Streaming atomic `.part` download with `%PDF-` header validation (rejecting HTML paywalls and HTTP 4xx), 50 MB size cap, and `pymupdf.open()` using `TEXTFLAGS_TEXT & ~TEXT_PRESERVE_LIGATURES` plus `\x00` NUL-byte removal (PostgreSQL `TEXT` rejects NUL bytes). Documents with fewer than 100 non-whitespace characters raise `ScannedPDFError`.
 - **Why:** Preserving natural block reading order (`get_text("text")` without `sort=True`) avoids interleaving two-column academic text, while expanding ligatures (`fi`, `fl`) prepares clean 1-indexed `paper_pages` rows for Phase 2 chunking and Phase 3 quote checks.
 - **Source checked:** [PyMuPDF Text Extraction Docs](https://pymupdf.readthedocs.io/en/latest/page.html) and `pymupdf==2.2` runtime flags inspection (checked 2026-12-14).
+
+## 2026-12-14 — Phase 2 Chunking, Local Embeddings, LLM Client, and Baseline RAG
+
+### 1. Local embeddings (`fastembed==0.9.1`) vs GPU ONNX Runtime
+- **Choice:** Local `fastembed.TextEmbedding(model_name="BAAI/bge-small-en-v1.5", cache_dir=...)` running on CPU (`CPUExecutionProvider`, `onnxruntime==1.32.0`), using `passage_embed()` for document chunks and `query_embed()` for search queries.
+- **Why:** Even though the development laptop has an NVIDIA RTX 2050 (4 GB VRAM), `BAAI/bge-small-en-v1.5` (384 dimensions) is a small quantized ONNX model that embeds all chunks from 15 papers locally in seconds on CPU without adding ~1 GB+ of `onnxruntime-gpu`/CUDA dependencies or VRAM/toolkit conflicts.
+- **Sources checked:** [FastEmbed documentation](https://qdrant.github.io/fastembed/) and `fastembed==0.9.1` signature inspection (checked 2026-12-14).
+
+### 2. PostgreSQL + pgvector HNSW indexing (`pgvector==0.5.1`)
+- **Choice:** `chunks.embedding` uses `VECTOR(384)` (with `.with_variant(JSON(), "sqlite")` for offline unit tests) and an HNSW index (`ix_chunks_embedding_hnsw` with `vector_cosine_ops`, `m=16`, `ef_construction=64`), queried via `.cosine_distance(query_embedding)`.
+- **Why:** Matching `vector_cosine_ops` on the HNSW index with `<=>` (`cosine_distance`) lets PostgreSQL accelerate top-k semantic retrieval inside the same relational database.
+- **Source checked:** [pgvector-python README](https://github.com/pgvector/pgvector-python) (checked 2026-12-14).
+
+### 3. Single-entrypoint Gemini client (`google-genai==3.9.0`)
+- **Choice:** `generate_structured()` in `backend/app/llm.py` handles all LLM calls with SHA-256 disk caching (keyed on model, system instruction, prompt, schema JSON, and temperature), thread-safe rate limiting, exponential backoff retries on `errors.APIError` with `.code in (429, 500, 502, 503, 504)`, Pydantic validation, and token/latency logging.
+- **Why:** Inspecting `google.genai.errors.APIError.__init__` in `google-genai==3.9.0` confirmed the HTTP status attribute is `.code` (not `.status_code`). Centralizing all calls in one function enforces free-tier rate limits and makes repeat runs cost zero API calls.
+- **Source checked:** [Google GenAI Python SDK](https://googleapis.github.io/python-genai/) and `google-genai==3.9.0` runtime inspection (checked 2026-12-14).
+
+### 4. Baseline RAG prompt safety and database-rendered references
+- **Choice:** Retrieved passages in `backend/app/baseline.py` are wrapped in `<untrusted_paper_chunks>` XML tags; the LLM returns `BaselineReportDraft` validated by Pydantic, and `render_baseline_markdown` strips any unknown `paper_id`s and formats `## References` directly from PostgreSQL `papers` rows.
+- **Why:** Satisfies `AGENTS.md` non-negotiable rules 2 and 4 even in the baseline report.
