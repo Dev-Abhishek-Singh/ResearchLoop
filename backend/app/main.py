@@ -15,6 +15,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
+from app.analysis import (
+    AnalysisCorpusEmptyError,
+    AnalysisSessionNotFoundError,
+    extract_and_verify_claims,
+)
 from app.baseline import (
     BaselineCorpusEmptyError,
     BaselineSessionNotFoundError,
@@ -22,6 +27,7 @@ from app.baseline import (
 )
 from app.config import Settings, get_settings
 from app.db import (
+    Claim,
     Paper,
     Report,
     ResearchSession,
@@ -35,8 +41,11 @@ from app.llm import LLMConfigurationError, LLMError, LLMRateLimitError
 from app.schemas import (
     BaselineRequest,
     BaselineResponse,
+    ClaimSummary,
     DiscoverRequest,
     DiscoverResponse,
+    ExtractClaimsRequest,
+    ExtractClaimsResponse,
     PaperDetail,
     PaperSummary,
     ReportSummary,
@@ -305,3 +314,114 @@ def list_session_reports(
     )
     reports = session.scalars(stmt).all()
     return [ReportSummary.model_validate(report) for report in reports]
+
+
+@app.post("/sessions/{session_id}/claims", response_model=ExtractClaimsResponse)
+def extract_session_claims(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    payload: ExtractClaimsRequest | None = None,
+) -> ExtractClaimsResponse:
+    """Extract structured claims per paper and verify verbatim page quotes.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        settings: Validated application settings.
+        payload: Optional claim cap and paper ID filter.
+
+    Returns:
+        ExtractClaimsResponse with verified survivors and dropped claims count.
+
+    Raises:
+        HTTPException: 404/400 on bad input, or 429/502/503 on LLM failure.
+    """
+    max_claims = payload.max_claims_per_paper if payload is not None else 8
+    paper_ids = payload.paper_ids if payload is not None else None
+    try:
+        return extract_and_verify_claims(
+            session,
+            session_id,
+            settings,
+            max_claims_per_paper=max_claims,
+            paper_ids=paper_ids,
+        )
+    except AnalysisSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except AnalysisCorpusEmptyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/sessions/{session_id}/claims", response_model=list[ClaimSummary])
+def list_session_claims(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    verified_only: bool = True,
+) -> list[ClaimSummary]:
+    """List extracted claims for a session (verified-only by default).
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        verified_only: When True (default), exclude unverified dropped claims.
+
+    Returns:
+        List of ClaimSummary objects showing paper, page, quote, and status.
+
+    Raises:
+        HTTPException: 404 if the session ID does not exist.
+    """
+    research_session = session.get(ResearchSession, session_id)
+    if research_session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session {session_id} not found.",
+        )
+
+    stmt = (
+        select(Claim, Paper.title)
+        .join(Paper, Paper.id == Claim.paper_id)
+        .where(Claim.session_id == session_id)
+        .order_by(Claim.id.asc())
+    )
+    if verified_only:
+        stmt = stmt.where(Claim.verified.is_(True))
+
+    rows = session.execute(stmt).all()
+    return [
+        ClaimSummary(
+            id=claim.id,
+            session_id=claim.session_id,
+            paper_id=claim.paper_id,
+            paper_title=title,
+            page_number=claim.page_number,
+            claim_text=claim.claim_text,
+            claim_type=claim.claim_type,
+            quote=claim.quote,
+            verified=claim.verified,
+            verification_reason=claim.verification_reason,
+        )
+        for claim, title in rows
+    ]
