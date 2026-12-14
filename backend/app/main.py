@@ -1,7 +1,7 @@
 """FastAPI entrypoint, lifespan setup, and operational routes for ResearchLoop.
 
 Why it exists: exposes HTTP endpoints and manages startup/shutdown of shared resources.
-Pipeline stage: outer API boundary orchestrating health checks and future pipeline runs.
+Pipeline stage: outer API boundary orchestrating health checks and pipeline runs.
 """
 
 import logging
@@ -9,17 +9,32 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, status
+from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db import (
+    Paper,
+    ResearchSession,
+    SessionPaper,
     check_database_health,
     create_db_engine,
     create_session_factory,
     get_db,
+)
+from app.schemas import (
+    DiscoverRequest,
+    DiscoverResponse,
+    PaperDetail,
+    PaperSummary,
+)
+from app.search import (
+    SearchError,
+    SearchRateLimitError,
+    discover_and_extract_papers,
 )
 
 logger = logging.getLogger(__name__)
@@ -104,3 +119,97 @@ def health_check(session: Annotated[Session, Depends(get_db)]) -> JSONResponse:
             "pgvector": True,
         },
     )
+
+
+@app.post("/sessions/discover", response_model=DiscoverResponse)
+def discover_papers(
+    payload: DiscoverRequest,
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DiscoverResponse:
+    """Discover papers for a research question, download PDFs, and extract pages.
+
+    Args:
+        payload: Discovery request containing research question and paper target count.
+        session: Request-scoped database session.
+        settings: Validated application settings.
+
+    Returns:
+        DiscoverResponse listing extracted papers and any source or PDF failures.
+
+    Raises:
+        HTTPException: 429 if search APIs rate-limit, 502 if all search APIs fail.
+    """
+    try:
+        return discover_and_extract_papers(session, payload, settings)
+    except SearchRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+    except SearchError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/sessions/{session_id}/papers", response_model=list[PaperSummary])
+def list_session_papers(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+) -> list[PaperSummary]:
+    """List papers discovered for a specific research session ordered by rank.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+
+    Returns:
+        Ordered list of PaperSummary objects linked to the session.
+
+    Raises:
+        HTTPException: 404 if the session ID does not exist.
+    """
+    research_session = session.get(ResearchSession, session_id)
+    if research_session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session {session_id} not found.",
+        )
+
+    stmt = (
+        select(Paper)
+        .join(SessionPaper, SessionPaper.paper_id == Paper.id)
+        .where(SessionPaper.session_id == session_id)
+        .order_by(SessionPaper.rank.asc())
+    )
+    papers = session.scalars(stmt).all()
+    return [PaperSummary.model_validate(paper) for paper in papers]
+
+
+@app.get("/papers/{paper_id}", response_model=PaperDetail)
+def get_paper_detail(
+    paper_id: int,
+    session: Annotated[Session, Depends(get_db)],
+) -> PaperDetail:
+    """Fetch a stored paper with all 1-indexed extracted page texts.
+
+    Args:
+        paper_id: Database ID of the paper.
+        session: Request-scoped database session.
+
+    Returns:
+        PaperDetail containing metadata and extracted pages.
+
+    Raises:
+        HTTPException: 404 if the paper ID does not exist.
+    """
+    stmt = select(Paper).options(selectinload(Paper.pages)).where(Paper.id == paper_id)
+    paper = session.scalars(stmt).first()
+    if paper is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Paper {paper_id} not found.",
+        )
+    return PaperDetail.model_validate(paper)
