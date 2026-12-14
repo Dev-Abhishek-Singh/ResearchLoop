@@ -83,3 +83,13 @@ Locked in `backend/uv.lock` on 2026-12-14 after checking current docs and PyPI c
 ### 4. Baseline RAG prompt safety and database-rendered references
 - **Choice:** Retrieved passages in `backend/app/baseline.py` are wrapped in `<untrusted_paper_chunks>` XML tags; the LLM returns `BaselineReportDraft` validated by Pydantic, and `render_baseline_markdown` strips any unknown `paper_id`s and formats `## References` directly from PostgreSQL `papers` rows.
 - **Why:** Satisfies `AGENTS.md` non-negotiable rules 2 and 4 even in the baseline report.
+
+## 2026-12-14 — Phase 3 Claim Extraction and Quote Verification
+
+### 1. Bulk model extraction (`LLM_MODEL_BULK`) and untrusted page delimiters
+- **Choice:** One `generate_structured(..., schema=PaperClaimsDraft)` call per paper using `settings.llm_model_bulk` (`gemini-3.5-flash-lite`), wrapping each page in `<<<PAGE N>>>...<<<END_PAGE N>>>` inside `<<<BEGIN_UNTRUSTED_PAPER>>>...<<<END_UNTRUSTED_PAPER>>>` (soft cap `120_000` chars per paper).
+- **Why:** Using `<<<PAGE N>>>` avoids colliding with `<` or `>` mathematical inequalities inside paper text while keeping the prompt call budget at ~15 calls for 15 papers.
+
+### 2. Deterministic two-pass quote verification (`analysis.py`)
+- **Choice:** `verify_quote_on_page()` enforces a minimum quote size (`>= 20` non-whitespace chars and `>= 4` words), verifies `page_number` exists in `paper_pages`, and performs two deterministic substring checks: (1) strict normalized match after `NFKC` ligature expansion, zero-width stripping, dash/quote unification, line-break dehyphenation (`([A-Za-z0-9])-\s*\n\s*([A-Za-z0-9])`), and whitespace collapsing; (2) intra-word hyphen normalization fallback for line-wrapped compound terms (`self-\nsupervised` vs `self-supervised`).
+- **Why:** Rejects trivially short quotes (`"the"`), altered metric numbers, and cross-page merges without allowing fuzzy edit-distance heuristics that could pass fabricated metrics. Unverified claims are stored with `verified=False` and `embedding=None` (so they are logged, counted, available for Phase 7 ablations, and never reach synthesis or reports).

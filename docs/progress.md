@@ -52,3 +52,21 @@
 
 ### Next
 - Wait for user approval before starting Phase 3 (claim extraction and quote verification).
+
+## Phase 3: Claim Extraction and Quote Verification — Complete (2026-12-14)
+
+### Completed
+- Added `Claim` (`claims` table with `paper_id`, `page_number`, `quote`, `verified`, `verification_reason`, and HNSW-indexed `VECTOR(384)` `embedding`) in `backend/app/db.py` with Alembic migration `0004_add_claims.py`.
+- Added Phase 3 Pydantic schemas (`ExtractedClaimDraft`, `PaperClaimsDraft`, `ClaimSummary`, `ExtractClaimsRequest`, `ExtractClaimsResponse`) in `backend/app/schemas.py` and increased default `llm.py` retry budget to `max_retries=4`.
+- Implemented `backend/app/analysis.py` (`normalize_for_quote_match`, `verify_quote_on_page`, `build_claim_extraction_prompt`, `extract_and_verify_claims`) using `gemini-3.5-flash-lite` (`LLM_MODEL_BULK`), `<<<PAGE N>>>` untrusted delimiters, deterministic two-pass quote checking, and local embedding only for verified claims.
+- Wired `POST /sessions/{session_id}/claims` and `GET /sessions/{session_id}/claims` (`verified_only=True` default) in `backend/app/main.py`.
+- Added offline unit and API tests in `backend/tests/test_analysis.py`.
+- Updated `docs/decisions.md` and wrote `docs/walkthrough/phase-3.md`.
+
+### Verification
+- `uv run ruff format --check .` and `uv run ruff check .`: passed.
+- `uv run pytest -v`: 26 passed.
+- Live run: `uv run alembic upgrade head` (`0003 -> 0004`), then `POST /sessions/1/claims` processed all `15` papers (`gemini-3.5-flash-lite`, `prompt_tokens=256226`, `output_tokens=12322`), extracted `110` candidate claims, verified and embedded `95` (`95/95`), and dropped `15` unverified claims (`0` embedded); `GET /sessions/1/claims` returned `95` verified claims and repeat `POST` was idempotent (`papers_processed=0`, `prompt_tokens=0`).
+
+### Next
+- Wait for user approval before starting Phase 4 (cross-paper claim relations).
