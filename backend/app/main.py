@@ -48,12 +48,25 @@ from app.schemas import (
     ExtractClaimsResponse,
     PaperDetail,
     PaperSummary,
+    RelateClaimsRequest,
+    RelateClaimsResponse,
+    RelationDetail,
+    RelationLabel,
+    RelationUpdateRequest,
     ReportSummary,
 )
 from app.search import (
     SearchError,
     SearchRateLimitError,
     discover_and_extract_papers,
+)
+from app.synthesis import (
+    RelationNotFoundError,
+    SynthesisNoClaimsError,
+    SynthesisSessionNotFoundError,
+    list_session_relations,
+    synthesize_claim_relations,
+    update_relation_verdict,
 )
 
 logger = logging.getLogger(__name__)
@@ -425,3 +438,130 @@ def list_session_claims(
         )
         for claim, title in rows
     ]
+
+
+@app.post("/sessions/{session_id}/relations", response_model=RelateClaimsResponse)
+def relate_session_claims(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    payload: RelateClaimsRequest | None = None,
+) -> RelateClaimsResponse:
+    """Compare verified claims across papers and classify evidence relations.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        settings: Validated application settings.
+        payload: Optional neighbor count and batch size overrides.
+
+    Returns:
+        RelateClaimsResponse including label counts and contradictions.
+
+    Raises:
+        HTTPException: 404/400 on bad input, or 429/502/503 on LLM failure.
+    """
+    neighbors_k = (
+        payload.neighbors_k if payload is not None else settings.relation_neighbors_k
+    )
+    batch_size = (
+        payload.batch_size if payload is not None else settings.relation_batch_size
+    )
+    include_unverified = payload.include_unverified if payload is not None else False
+    try:
+        return synthesize_claim_relations(
+            session,
+            session_id,
+            settings,
+            neighbors_k=neighbors_k,
+            batch_size=batch_size,
+            include_unverified=include_unverified,
+        )
+    except SynthesisSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except SynthesisNoClaimsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/sessions/{session_id}/relations", response_model=list[RelationDetail])
+def get_session_relations(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    label: RelationLabel | None = None,
+    include_rejected: bool = False,
+) -> list[RelationDetail]:
+    """List cross-paper evidence relations for a session with both source claims.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        label: Optional relation label filter (for example, 'contradicts').
+        include_rejected: Whether to include user-rejected relations.
+
+    Returns:
+        List of RelationDetail objects with source papers and quotes.
+
+    Raises:
+        HTTPException: 404 if the session ID does not exist.
+    """
+    try:
+        return list_session_relations(
+            session,
+            session_id,
+            label=label,
+            include_rejected=include_rejected,
+        )
+    except SynthesisSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@app.patch("/relations/{relation_id}", response_model=RelationDetail)
+def patch_relation(
+    relation_id: int,
+    payload: RelationUpdateRequest,
+    session: Annotated[Session, Depends(get_db)],
+) -> RelationDetail:
+    """Accept, reject, or edit an evidence relation's label or reasoning.
+
+    Args:
+        relation_id: Database ID of the ClaimRelation row.
+        payload: Fields to update.
+        session: Request-scoped database session.
+
+    Returns:
+        Updated RelationDetail object.
+
+    Raises:
+        HTTPException: 404 if relation_id does not exist.
+    """
+    try:
+        return update_relation_verdict(session, relation_id, payload)
+    except RelationNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
