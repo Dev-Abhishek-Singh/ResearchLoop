@@ -1097,3 +1097,247 @@ def _backfill_paper_metadata(paper: Paper, candidate: PaperCandidate) -> None:
         paper.abstract = candidate.abstract
     if paper.source != candidate.source and paper.source != "both":
         paper.source = "both"
+
+
+def search_and_store_candidates(
+    db: Session,
+    session_id: int,
+    queries: list[str],
+    settings: Settings,
+    *,
+    max_results_per_source: int = 25,
+    arxiv_search_fn: Callable[..., list[PaperCandidate]] = search_arxiv,
+    openalex_search_fn: Callable[..., list[PaperCandidate]] = search_openalex,
+) -> tuple[list[Paper], list[PaperFailure]]:
+    """Search arXiv and OpenAlex, deduplicate, and save unextracted candidates.
+
+    Args:
+        db: Open SQLAlchemy session.
+        session_id: ResearchSession ID receiving discovered candidate papers.
+        queries: Approved search queries to run.
+        settings: Application configuration with API keys and intervals.
+        max_results_per_source: Max candidates requested per query and source.
+        arxiv_search_fn: arXiv search callable (overrideable in tests).
+        openalex_search_fn: OpenAlex search callable (overrideable in tests).
+
+    Returns:
+        Tuple of (stored candidate Paper rows linked to session, search failures).
+
+    Raises:
+        SearchError: If every search backend call fails.
+    """
+    research_session = db.get(ResearchSession, session_id)
+    if research_session is None:
+        raise SearchError(f"Session {session_id} not found.")
+
+    clean_queries = [q.strip() for q in queries if q.strip()] or [
+        research_session.question
+    ]
+    cache_dir = settings.data_dir / "cache" / "search"
+    raw_candidates: list[PaperCandidate] = []
+    failures: list[PaperFailure] = []
+    successful_searches = 0
+
+    for query in clean_queries:
+        try:
+            raw_candidates.extend(
+                arxiv_search_fn(
+                    query,
+                    max_results=max_results_per_source,
+                    cache_dir=cache_dir,
+                    min_interval_seconds=settings.arxiv_min_interval_seconds,
+                    timeout_seconds=settings.http_timeout_seconds,
+                )
+            )
+            successful_searches += 1
+        except SearchError as exc:
+            logger.warning("arXiv search failed for query '%s': %s", query, exc)
+            failures.append(
+                PaperFailure(stage="search:arxiv", target=query, reason=str(exc))
+            )
+
+        try:
+            raw_candidates.extend(
+                openalex_search_fn(
+                    query,
+                    max_results=max_results_per_source,
+                    api_key=settings.openalex_api_key,
+                    cache_dir=cache_dir,
+                    min_interval_seconds=settings.openalex_min_interval_seconds,
+                    timeout_seconds=settings.http_timeout_seconds,
+                )
+            )
+            successful_searches += 1
+        except SearchError as exc:
+            logger.warning("OpenAlex search failed for query '%s': %s", query, exc)
+            failures.append(
+                PaperFailure(stage="search:openalex", target=query, reason=str(exc))
+            )
+
+    if successful_searches == 0:
+        raise SearchError(
+            "All search backends failed: "
+            + "; ".join(f"{item.stage}: {item.reason}" for item in failures)
+        )
+
+    deduplicated = deduplicate_candidates(raw_candidates)
+    ordered = sorted(deduplicated, key=lambda item: 0 if item.pdf_url else 1)
+
+    existing_links = {
+        link.paper_id: link
+        for link in db.scalars(
+            select(SessionPaper).where(SessionPaper.session_id == session_id)
+        ).all()
+    }
+    linked_papers: list[Paper] = []
+
+    for candidate in ordered:
+        existing = _find_existing_paper(db, candidate)
+        if existing is not None:
+            _backfill_paper_metadata(existing, candidate)
+            if not existing.pdf_url and candidate.pdf_url:
+                existing.pdf_url = candidate.pdf_url
+            paper = existing
+        else:
+            paper = Paper(
+                title=candidate.title,
+                normalized_title=normalize_title(candidate.title),
+                authors=candidate.authors,
+                year=candidate.year,
+                abstract=candidate.abstract,
+                doi=candidate.doi,
+                arxiv_id=candidate.arxiv_id,
+                openalex_id=candidate.openalex_id,
+                source=candidate.source,
+                pdf_url=candidate.pdf_url,
+            )
+            db.add(paper)
+            db.flush()
+
+        if paper.id not in existing_links:
+            rank = len(existing_links) + 1
+            link = SessionPaper(
+                session_id=session_id,
+                paper_id=paper.id,
+                rank=rank,
+                approved=False,
+            )
+            db.add(link)
+            existing_links[paper.id] = link
+
+        if paper not in linked_papers:
+            linked_papers.append(paper)
+
+    research_session.status = "papers_discovered"
+    db.commit()
+    return linked_papers, failures
+
+
+def ingest_approved_papers(
+    db: Session,
+    session_id: int,
+    settings: Settings,
+    *,
+    download_fn: Callable[..., Path] = download_pdf,
+    extract_fn: Callable[..., list[PageText]] = extract_pages,
+) -> tuple[list[Paper], list[PaperFailure]]:
+    """Download PDFs and extract 1-indexed pages for approved session papers.
+
+    Args:
+        db: Open SQLAlchemy session.
+        session_id: ResearchSession ID.
+        settings: Application settings containing data_dir and limits.
+        download_fn: PDF download callable (overrideable in tests).
+        extract_fn: PyMuPDF extraction callable (overrideable in tests).
+
+    Returns:
+        Tuple of (successfully extracted Paper rows, explicit PDF failures).
+
+    Raises:
+        SearchError: If session has no approved papers or zero PDFs yield text.
+    """
+    stmt = (
+        select(Paper)
+        .join(SessionPaper, SessionPaper.paper_id == Paper.id)
+        .where(
+            SessionPaper.session_id == session_id,
+            SessionPaper.approved.is_(True),
+        )
+        .order_by(SessionPaper.rank.asc())
+    )
+    approved_papers = db.scalars(stmt).all()
+    if not approved_papers:
+        raise SearchError(f"Session {session_id} has no approved papers to extract.")
+
+    pdf_dir = settings.data_dir / "pdfs"
+    extracted: list[Paper] = []
+    failures: list[PaperFailure] = []
+
+    for paper in approved_papers:
+        if paper.extraction_status == "extracted" and paper.page_count > 0:
+            extracted.append(paper)
+            continue
+
+        candidate = PaperCandidate(
+            title=paper.title,
+            authors=paper.authors,
+            year=paper.year,
+            abstract=paper.abstract,
+            doi=paper.doi,
+            arxiv_id=paper.arxiv_id,
+            openalex_id=paper.openalex_id,
+            pdf_url=paper.pdf_url,
+            source=(
+                paper.source
+                if paper.source in ("arxiv", "openalex", "both")
+                else "openalex"
+            ),
+        )
+        dest_path = pdf_dir / _paper_filename(candidate)
+        try:
+            local_pdf = download_fn(
+                paper.pdf_url,
+                dest_path,
+                timeout_seconds=settings.http_timeout_seconds,
+                max_bytes=settings.pdf_max_bytes,
+            )
+            pages = extract_fn(
+                local_pdf,
+                min_total_chars=settings.scanned_pdf_min_chars,
+            )
+        except PDFError as exc:
+            status_label = (
+                "failed_scanned" if isinstance(exc, ScannedPDFError) else "failed_pdf"
+            )
+            logger.warning("Skipping approved paper '%s': %s", paper.title, exc)
+            paper.extraction_status = status_label
+            paper.extraction_error = str(exc)
+            failures.append(
+                PaperFailure(stage="pdf", target=paper.title, reason=str(exc))
+            )
+            continue
+
+        paper.pages.clear()
+        paper.pdf_path = str(local_pdf)
+        paper.page_count = len(pages)
+        paper.extraction_status = "extracted"
+        paper.extraction_error = None
+        for page in pages:
+            paper.pages.append(
+                PaperPage(
+                    paper_id=paper.id,
+                    page_number=page.page_number,
+                    text=page.text,
+                    char_count=page.char_count,
+                )
+            )
+        extracted.append(paper)
+
+    db.commit()
+    db.expire_all()
+    if not extracted:
+        raise SearchError(
+            "None of the approved papers yielded extractable PDF text: "
+            + "; ".join(f"{item.target}: {item.reason}" for item in failures)
+        )
+    return extracted, failures

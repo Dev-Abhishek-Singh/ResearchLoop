@@ -487,3 +487,96 @@ class ExperimentPlanDetail(BaseModel):
     output_tokens: int
     latency_seconds: float
     cached: bool = False
+
+
+class ResearchPlanDraft(BaseModel):
+    """Structured search plan and scoping criteria proposed before paper search."""
+
+    refined_question: str = Field(min_length=5)
+    scope_notes: str = Field(min_length=5)
+    search_queries: list[str] = Field(min_length=2, max_length=6)
+    inclusion_criteria: list[str] = Field(default_factory=list)
+    exclusion_criteria: list[str] = Field(default_factory=list)
+
+
+class ResearchPlanOut(ResearchPlanDraft):
+    """Persisted plan metadata including target corpus size."""
+
+    target_papers: int = 15
+
+
+class FullReportDraft(BaseModel):
+    """Structured full synthesis report returned by Gemini Flash before rendering."""
+
+    executive_summary: str = Field(min_length=20)
+    sections: list[ReportSection] = Field(min_length=1)
+    tension_analysis: str = Field(min_length=15)
+    gap_rationale: str = Field(min_length=15)
+    experiment_overview: str = Field(min_length=15)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class FullReportRequest(BaseModel):
+    """Optional parameters for generating the full cited report."""
+
+    include_unverified: bool = False
+    include_relations: bool = True
+
+
+class FullReportResponse(BaseModel):
+    """Response returned after generating the full database-cited synthesis report."""
+
+    session_id: int
+    report_id: int
+    kind: str
+    model: str
+    corpus_size: int
+    verified_claims_count: int
+    unverified_claims_dropped: int
+    relations_count: int
+    cited_paper_ids: list[int]
+    prompt_tokens: int
+    output_tokens: int
+    cached: bool
+    latency_seconds: float
+    content: str
+
+
+class SessionSummary(BaseModel):
+    """Summary of a research session for listing in the UI."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    question: str
+    status: str
+    plan: dict | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkflowStartRequest(BaseModel):
+    """Payload to start a new checkpointed LangGraph ResearchLoop run."""
+
+    question: str = Field(min_length=3, max_length=1000)
+    target_papers: int = Field(default=15, ge=1, le=50)
+
+
+class WorkflowResumeRequest(BaseModel):
+    """Approval decision resuming an interrupted LangGraph workflow gate."""
+
+    decision: dict
+
+
+class WorkflowStatusResponse(BaseModel):
+    """Live checkpointed state and pending human-approval gate payload."""
+
+    session_id: int
+    thread_id: str
+    question: str
+    status: str
+    current_step: str
+    paused: bool
+    pending_gate: str | None = None
+    interrupt_payload: dict | None = None
+    state_values: dict = Field(default_factory=dict)
