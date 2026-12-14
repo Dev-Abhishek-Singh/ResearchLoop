@@ -1,9 +1,10 @@
 """Pydantic schemas defining API payloads and intermediate pipeline data shapes.
 
-Why it exists: validates external search data, extracted pages, and HTTP I/O.
-Pipeline stage: shared data contracts across search, PDF extraction, and FastAPI routes.
+Why it exists: validates external search data, extracted pages, LLM outputs, and I/O.
+Pipeline stage: shared data contracts across all backend modules and FastAPI routes.
 """
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -29,6 +30,28 @@ class PageText(BaseModel):
     page_number: int = Field(ge=1)
     text: str
     char_count: int = Field(ge=0)
+
+
+class TextChunk(BaseModel):
+    """Chunked passage sliced from a single 1-indexed PDF page."""
+
+    page_number: int = Field(ge=1)
+    chunk_index: int = Field(ge=0)
+    text: str
+    char_count: int = Field(ge=1)
+
+
+class RetrievedChunk(BaseModel):
+    """Top-k retrieved chunk returned by vector similarity search."""
+
+    chunk_id: int
+    paper_id: int
+    paper_title: str
+    paper_year: int | None
+    page_number: int
+    chunk_index: int
+    text: str
+    distance: float
 
 
 class DiscoverRequest(BaseModel):
@@ -96,3 +119,61 @@ class DiscoverResponse(BaseModel):
     papers_extracted: int
     failures: list[PaperFailure] = Field(default_factory=list)
     papers: list[PaperSummary] = Field(default_factory=list)
+
+
+class BaselineRequest(BaseModel):
+    """Optional parameters when running the baseline RAG report."""
+
+    top_k: int = Field(default=12, ge=1, le=50)
+
+
+class ReportSection(BaseModel):
+    """Structured report section returned by the LLM before Markdown rendering."""
+
+    heading: str
+    body: str
+    cited_paper_ids: list[int] = Field(default_factory=list)
+
+
+class BaselineReportDraft(BaseModel):
+    """Structured LLM output for the plain RAG baseline report."""
+
+    executive_summary: str
+    sections: list[ReportSection] = Field(min_length=1)
+    candidate_gaps: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class ReportSummary(BaseModel):
+    """API representation of a saved Markdown report."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    session_id: int
+    kind: str
+    model: str
+    content: str
+    cited_paper_ids: list[int]
+    prompt_tokens: int
+    output_tokens: int
+    latency_seconds: float
+    created_at: datetime
+
+
+class BaselineResponse(BaseModel):
+    """Response returned after chunking, retrieval, and baseline synthesis."""
+
+    session_id: int
+    report_id: int
+    kind: str
+    model: str
+    chunks_indexed: int
+    chunks_retrieved: int
+    retrieved_chunks: list[RetrievedChunk]
+    cited_paper_ids: list[int]
+    prompt_tokens: int
+    output_tokens: int
+    cached: bool
+    latency_seconds: float
+    content: str

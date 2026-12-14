@@ -10,12 +10,15 @@ from typing import Any
 
 from fastapi import Request
 from pgvector.psycopg import register_vector
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
     Engine,
+    Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -36,6 +39,7 @@ from sqlalchemy.orm import (
 )
 
 JSON_VARIANT = JSON().with_variant(JSONB(), "postgresql")
+EMBEDDING_VARIANT = VECTOR(384).with_variant(JSON(), "sqlite")
 
 
 class Base(DeclarativeBase):
@@ -64,6 +68,11 @@ class ResearchSession(Base):
     session_links: Mapped[list["SessionPaper"]] = relationship(
         back_populates="session",
         cascade="all, delete-orphan",
+    )
+    reports: Mapped[list["Report"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="Report.id",
     )
 
 
@@ -100,6 +109,11 @@ class Paper(Base):
         back_populates="paper",
         cascade="all, delete-orphan",
         order_by="PaperPage.page_number",
+    )
+    chunks: Mapped[list["Chunk"]] = relationship(
+        back_populates="paper",
+        cascade="all, delete-orphan",
+        order_by="Chunk.chunk_index",
     )
     session_links: Mapped[list["SessionPaper"]] = relationship(
         back_populates="paper",
@@ -149,6 +163,60 @@ class PaperPage(Base):
     char_count: Mapped[int] = mapped_column(Integer)
 
     paper: Mapped["Paper"] = relationship(back_populates="pages")
+
+
+class Chunk(Base):
+    """Embedded text chunk linked to its source paper and 1-indexed page."""
+
+    __tablename__ = "chunks"
+    __table_args__ = (
+        UniqueConstraint("paper_id", "chunk_index", name="uq_paper_chunk_index"),
+        Index(
+            "ix_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_with={"m": 16, "ef_construction": 64},
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(
+        ForeignKey("papers.id", ondelete="CASCADE"),
+        index=True,
+    )
+    page_number: Mapped[int] = mapped_column(Integer)
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    char_count: Mapped[int] = mapped_column(Integer)
+    embedding: Mapped[list[float]] = mapped_column(EMBEDDING_VARIANT)
+
+    paper: Mapped["Paper"] = relationship(back_populates="chunks")
+
+
+class Report(Base):
+    """Generated Markdown report (baseline RAG or full ResearchLoop synthesis)."""
+
+    __tablename__ = "reports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        index=True,
+    )
+    kind: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(128))
+    content: Mapped[str] = mapped_column(Text)
+    cited_paper_ids: Mapped[list[int]] = mapped_column(JSON_VARIANT, default=list)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+
+    session: Mapped["ResearchSession"] = relationship(back_populates="reports")
 
 
 def create_db_engine(database_url: str) -> Engine:

@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     openalex_api_key: str = ""
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dimensions: int = 384
+    chunk_max_chars: int = 1200
+    chunk_overlap_chars: int = 150
+    rag_top_k: int = 12
+    llm_min_interval_seconds: float = 1.0
     data_dir: Path = ROOT_DIR / "data"
     arxiv_min_interval_seconds: float = 3.0
     openalex_min_interval_seconds: float = 0.2
