@@ -70,3 +70,21 @@
 
 ### Next
 - Wait for user approval before starting Phase 4 (cross-paper claim relations).
+
+## Phase 4: Cross-Paper Claim Relations — Complete (2026-12-14)
+
+### Completed
+- Added `ClaimRelation` (`relations` table storing `claim_a_id`, `claim_b_id`, `label`, `reason`, `similarity`, `user_verdict`) in `backend/app/db.py` with Alembic migration `0005_add_relations.py`.
+- Added relation configuration (`relation_neighbors_k=3`, `relation_batch_size=20`) in `backend/app/config.py` and Pydantic schemas (`ClaimRelationDraft`, `RelationBatchDraft`, `RelateClaimsRequest`, `RelationUpdateRequest`, `RelationDetail`, `RelateClaimsResponse`) in `backend/app/schemas.py`.
+- Implemented `backend/app/synthesis.py` (`select_candidate_claim_pairs`, `build_relation_batch_prompt`, `synthesize_claim_relations`, `list_session_relations`, `update_relation_verdict`) pairing each verified claim with up to 3 nearest cross-paper neighbors, classifying batches of 20 via `gemini-3.5-flash-lite`, rejecting unknown LLM pair IDs, and supporting user edits/rejections.
+- Wired `POST /sessions/{session_id}/relations`, `GET /sessions/{session_id}/relations`, and `PATCH /relations/{relation_id}` in `backend/app/main.py`.
+- Added offline tests in `backend/tests/test_synthesis.py`.
+- Updated `docs/decisions.md` and wrote `docs/walkthrough/phase-4.md`.
+
+### Verification
+- `uv run ruff format --check .` and `uv run ruff check .`: passed.
+- `uv run pytest -v`: 29 passed.
+- Live run: `uv run alembic upgrade head` (`0004 -> 0005`), then `POST /sessions/1/relations` paired `95` verified claims into `234` cross-paper pairs across `12` batches (`gemini-3.5-flash-lite`, `prompt_tokens=68181`, `output_tokens=16783`), producing `supports=85`, `insufficient=136`, `qualifies=10`, `contradicts=3`; `GET /sessions/1/relations?label=contradicts` returned all `3` contradictions with both source papers, pages, and quotes, and repeat `POST` was idempotent (`batches_sent=0`, `relations_created=0`).
+
+### Next
+- Wait for user approval before starting Phase 5 (gap matrix, counter-search, and experiment plan).

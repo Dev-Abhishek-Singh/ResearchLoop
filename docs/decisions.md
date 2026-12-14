@@ -93,3 +93,13 @@ Locked in `backend/uv.lock` on 2026-12-14 after checking current docs and PyPI c
 ### 2. Deterministic two-pass quote verification (`analysis.py`)
 - **Choice:** `verify_quote_on_page()` enforces a minimum quote size (`>= 20` non-whitespace chars and `>= 4` words), verifies `page_number` exists in `paper_pages`, and performs two deterministic substring checks: (1) strict normalized match after `NFKC` ligature expansion, zero-width stripping, dash/quote unification, line-break dehyphenation (`([A-Za-z0-9])-\s*\n\s*([A-Za-z0-9])`), and whitespace collapsing; (2) intra-word hyphen normalization fallback for line-wrapped compound terms (`self-\nsupervised` vs `self-supervised`).
 - **Why:** Rejects trivially short quotes (`"the"`), altered metric numbers, and cross-page merges without allowing fuzzy edit-distance heuristics that could pass fabricated metrics. Unverified claims are stored with `verified=False` and `embedding=None` (so they are logged, counted, available for Phase 7 ablations, and never reach synthesis or reports).
+
+## 2026-12-14 — Phase 4 Cross-Paper Claim Relations
+
+### 1. Canonical cross-paper nearest-neighbor pairing
+- **Choice:** `select_candidate_claim_pairs()` finds up to `neighbors_k=3` nearest verified claims from other papers (`Claim.paper_id != claim.paper_id`) using pgvector HNSW cosine distance, then canonicalizes pairs as `(min(a, b), max(a, b))`.
+- **Why:** Prevents wasting LLM calls comparing same-paper claims or repeating symmetric pairs `(A, B)` and `(B, A)`, keeping total calls well within the `<= 18` budget at `20` pairs per call.
+
+### 2. Batch classification with code verification and human verdict editing
+- **Choice:** `synthesize_claim_relations()` sends batches of `20` pairs to `settings.llm_model_bulk` (`gemini-3.5-flash-lite`) inside `<<<BEGIN_UNTRUSTED_CLAIM_PAIRS>>>` delimiters, validates output with `RelationBatchDraft`, drops any unknown pair IDs not present in that batch, and stores `user_verdict` (`pending`, `accepted`, `rejected`, `edited`) in `relations` (`PATCH /relations/{id}`).
+- **Why:** Enforces free-tier batch limits, blocks hallucinated graph edges, and lets the user reject or override any LLM label directly.
