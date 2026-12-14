@@ -139,7 +139,17 @@ All four configurations were evaluated on the exact same **15 extracted papers**
 - [`bun`](https://bun.sh/) (for the React + Vite frontend)
 - A Gemini API key from Google AI Studio (and an optional free OpenAlex API key)
 
-### 1. Configure Environment & Start PostgreSQL
+### One-Command Startup (Recommended)
+```bash
+cp .env.example .env
+# Edit .env and set GEMINI_API_KEY=... (and OPENALEX_API_KEY=... if available)
+
+./start.sh
+```
+This starts PostgreSQL (`pgvector`), runs `alembic upgrade head`, launches FastAPI on `http://127.0.0.1:8000`, and starts the Vite React UI on `http://127.0.0.1:5173`. Pass `--with-mcp` to also launch the MCP v2 HTTP server, or `--stop-db-on-exit` to stop Postgres on `Ctrl+C`.
+
+### Manual Setup (Step-by-Step)
+#### 1. Configure Environment & Start PostgreSQL
 ```bash
 cp .env.example .env
 # Edit .env and set GEMINI_API_KEY=... (and OPENALEX_API_KEY=... if available)
