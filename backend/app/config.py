@@ -1,6 +1,6 @@
 """Application configuration loaded from environment variables and .env files.
 
-Why it exists: keeps database URLs, model names, and API keys out of code.
+Why it exists: keeps database URLs, model names, paths, and API keys out of code.
 Pipeline stage: shared startup configuration used by the API, database, and workers.
 """
 
@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     openalex_api_key: str = ""
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dimensions: int = 384
+    data_dir: Path = ROOT_DIR / "data"
+    arxiv_min_interval_seconds: float = 3.0
+    openalex_min_interval_seconds: float = 0.2
+    http_timeout_seconds: float = 30.0
+    pdf_max_bytes: int = 50 * 1024 * 1024
+    scanned_pdf_min_chars: int = 100
     log_level: str = "INFO"
 
     # Load repo-root .env even when running from backend/, ignoring Compose-only keys.

@@ -1,20 +1,154 @@
-"""Database engine, SQLAlchemy base, session dependency, and health probe.
+"""Database engine, SQLAlchemy models, session dependency, and health probe.
 
-Why it exists: provides a single PostgreSQL + pgvector connection setup for all stages.
+Why it exists: defines relational tables and provides PostgreSQL + pgvector access.
 Pipeline stage: persistence layer shared by API routes, migrations, and pipeline steps.
 """
 
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 from fastapi import Request
 from pgvector.psycopg import register_vector
-from sqlalchemy import Engine, create_engine, event, text
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Engine,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    event,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    Session,
+    mapped_column,
+    relationship,
+    sessionmaker,
+)
+
+JSON_VARIANT = JSON().with_variant(JSONB(), "postgresql")
 
 
 class Base(DeclarativeBase):
     """Declarative base shared by all SQLAlchemy ORM table definitions."""
+
+
+class ResearchSession(Base):
+    """A single research-question workflow run."""
+
+    __tablename__ = "sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question: Mapped[str] = mapped_column(Text)
+    plan: Mapped[dict[str, Any] | None] = mapped_column(JSON_VARIANT, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="created")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    session_links: Mapped[list["SessionPaper"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+    )
+
+
+class Paper(Base):
+    """Deduplicated academic paper metadata and local PDF extraction state."""
+
+    __tablename__ = "papers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    normalized_title: Mapped[str] = mapped_column(String(512), index=True)
+    authors: Mapped[list[str]] = mapped_column(JSON_VARIANT, default=list)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    abstract: Mapped[str] = mapped_column(Text, default="")
+    doi: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
+    arxiv_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    openalex_id: Mapped[str | None] = mapped_column(
+        String(128),
+        unique=True,
+        nullable=True,
+    )
+    source: Mapped[str] = mapped_column(String(32))
+    pdf_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pdf_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    page_count: Mapped[int] = mapped_column(Integer, default=0)
+    extraction_status: Mapped[str] = mapped_column(String(32), default="pending")
+    extraction_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+
+    pages: Mapped[list["PaperPage"]] = relationship(
+        back_populates="paper",
+        cascade="all, delete-orphan",
+        order_by="PaperPage.page_number",
+    )
+    session_links: Mapped[list["SessionPaper"]] = relationship(
+        back_populates="paper",
+        cascade="all, delete-orphan",
+    )
+
+
+class SessionPaper(Base):
+    """Join table tracking which papers were discovered and approved for a session."""
+
+    __tablename__ = "session_papers"
+    __table_args__ = (
+        UniqueConstraint("session_id", "paper_id", name="uq_session_paper"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        index=True,
+    )
+    paper_id: Mapped[int] = mapped_column(
+        ForeignKey("papers.id", ondelete="CASCADE"),
+        index=True,
+    )
+    rank: Mapped[int] = mapped_column(Integer, default=0)
+    approved: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    session: Mapped["ResearchSession"] = relationship(back_populates="session_links")
+    paper: Mapped["Paper"] = relationship(back_populates="session_links")
+
+
+class PaperPage(Base):
+    """Extracted plain text for a single 1-indexed page of a paper PDF."""
+
+    __tablename__ = "paper_pages"
+    __table_args__ = (
+        UniqueConstraint("paper_id", "page_number", name="uq_paper_page_number"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(
+        ForeignKey("papers.id", ondelete="CASCADE"),
+        index=True,
+    )
+    page_number: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    char_count: Mapped[int] = mapped_column(Integer)
+
+    paper: Mapped["Paper"] = relationship(back_populates="pages")
 
 
 def create_db_engine(database_url: str) -> Engine:
