@@ -37,6 +37,22 @@ from app.db import (
     create_session_factory,
     get_db,
 )
+from app.experiment import (
+    ExperimentGapNotFoundError,
+    ExperimentNotFoundError,
+    ExperimentSessionNotFoundError,
+    list_session_experiments,
+    plan_experiment_for_gap,
+    update_experiment_plan,
+)
+from app.gaps import (
+    GapNoClaimsError,
+    GapNotFoundError,
+    GapSessionNotFoundError,
+    find_candidate_gaps,
+    list_session_gaps,
+    update_gap,
+)
 from app.llm import LLMConfigurationError, LLMError, LLMRateLimitError
 from app.schemas import (
     BaselineRequest,
@@ -44,8 +60,15 @@ from app.schemas import (
     ClaimSummary,
     DiscoverRequest,
     DiscoverResponse,
+    ExperimentPlanDetail,
+    ExperimentRequest,
+    ExperimentUpdateRequest,
     ExtractClaimsRequest,
     ExtractClaimsResponse,
+    FindGapsRequest,
+    GapAnalysisResponse,
+    GapDetail,
+    GapUpdateRequest,
     PaperDetail,
     PaperSummary,
     RelateClaimsRequest,
@@ -561,6 +584,224 @@ def patch_relation(
     try:
         return update_relation_verdict(session, relation_id, payload)
     except RelationNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@app.post("/sessions/{session_id}/gaps", response_model=GapAnalysisResponse)
+def discover_session_gaps(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    payload: FindGapsRequest | None = None,
+) -> GapAnalysisResponse:
+    """Build a method x dataset matrix, propose candidate gaps, and counter-search.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        settings: Validated application settings.
+        payload: Optional flags (include_unverified defaults to False).
+
+    Returns:
+        GapAnalysisResponse with corpus size, matrix, queries used, and gaps.
+
+    Raises:
+        HTTPException: 404/400 on bad input, or 429/502/503 on LLM failure.
+    """
+    include_unverified = payload.include_unverified if payload is not None else False
+    try:
+        return find_candidate_gaps(
+            session,
+            session_id,
+            settings,
+            include_unverified=include_unverified,
+        )
+    except GapSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except GapNoClaimsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/sessions/{session_id}/gaps", response_model=GapAnalysisResponse)
+def get_session_gaps(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> GapAnalysisResponse:
+    """Return stored method x dataset matrix and candidate gaps for a session.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        settings: Validated application settings.
+
+    Returns:
+        GapAnalysisResponse with stored matrix and candidate gaps.
+
+    Raises:
+        HTTPException: 404 if session_id does not exist.
+    """
+    try:
+        return list_session_gaps(session, session_id, settings)
+    except GapSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@app.patch("/gaps/{gap_id}", response_model=GapDetail)
+def patch_gap(
+    gap_id: int,
+    payload: GapUpdateRequest,
+    session: Annotated[Session, Depends(get_db)],
+) -> GapDetail:
+    """Approve, reject, or edit a candidate research gap.
+
+    Args:
+        gap_id: Database ID of the Gap row.
+        payload: Fields to update.
+        session: Request-scoped database session.
+
+    Returns:
+        Updated GapDetail.
+
+    Raises:
+        HTTPException: 404 if gap_id does not exist.
+    """
+    try:
+        return update_gap(session, gap_id, payload)
+    except GapNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@app.post(
+    "/sessions/{session_id}/experiment",
+    response_model=ExperimentPlanDetail,
+)
+def generate_experiment_plan(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    payload: ExperimentRequest | None = None,
+) -> ExperimentPlanDetail:
+    """Generate a structured validation experiment plan for a chosen gap.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        settings: Validated application settings.
+        payload: Optional gap_id selection.
+
+    Returns:
+        ExperimentPlanDetail saved in PostgreSQL.
+
+    Raises:
+        HTTPException: 404 on missing session/gap, or 429/502/503 on LLM error.
+    """
+    gap_id = payload.gap_id if payload is not None else None
+    try:
+        return plan_experiment_for_gap(session, session_id, settings, gap_id=gap_id)
+    except (ExperimentSessionNotFoundError, ExperimentGapNotFoundError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get(
+    "/sessions/{session_id}/experiments",
+    response_model=list[ExperimentPlanDetail],
+)
+def get_session_experiments(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+) -> list[ExperimentPlanDetail]:
+    """List saved experiment plans for a research session.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+
+    Returns:
+        List of ExperimentPlanDetail items.
+
+    Raises:
+        HTTPException: 404 if session_id does not exist.
+    """
+    try:
+        return list_session_experiments(session, session_id)
+    except ExperimentSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@app.patch("/experiments/{experiment_id}", response_model=ExperimentPlanDetail)
+def patch_experiment(
+    experiment_id: int,
+    payload: ExperimentUpdateRequest,
+    session: Annotated[Session, Depends(get_db)],
+) -> ExperimentPlanDetail:
+    """Accept, reject, or edit an experiment plan.
+
+    Args:
+        experiment_id: Database ID of the ExperimentPlan row.
+        payload: Partial fields to update.
+        session: Request-scoped database session.
+
+    Returns:
+        Updated ExperimentPlanDetail.
+
+    Raises:
+        HTTPException: 404 if experiment_id does not exist.
+    """
+    try:
+        return update_experiment_plan(session, experiment_id, payload)
+    except ExperimentNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
