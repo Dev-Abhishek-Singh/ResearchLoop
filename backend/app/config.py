@@ -1,0 +1,48 @@
+"""Application configuration loaded from environment variables and .env files.
+
+Why it exists: keeps database URLs, model names, and API keys out of code.
+Pipeline stage: shared startup configuration used by the API, database, and workers.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+ROOT_ENV_FILE = ROOT_DIR / ".env"
+
+
+class Settings(BaseSettings):
+    """Typed runtime settings for the ResearchLoop backend."""
+
+    database_url: str = (
+        "postgresql+psycopg://researchloop:researchloop@localhost:5432/researchloop"
+    )
+    gemini_api_key: str = ""
+    llm_model_bulk: str = "gemini-3.5-flash-lite"
+    llm_model_smart: str = "gemini-3.8-flash"
+    openalex_api_key: str = ""
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_dimensions: int = 384
+    log_level: str = "INFO"
+
+    # Load repo-root .env even when running from backend/, ignoring Compose-only keys.
+    model_config = SettingsConfigDict(
+        env_file=(ROOT_ENV_FILE, ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings loaded from environment and .env files.
+
+    Returns:
+        Validated Settings object for the current environment.
+
+    Raises:
+        pydantic.ValidationError: If any environment setting has an invalid value.
+    """
+    return Settings()
