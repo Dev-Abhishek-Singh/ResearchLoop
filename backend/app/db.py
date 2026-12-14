@@ -74,6 +74,11 @@ class ResearchSession(Base):
         cascade="all, delete-orphan",
         order_by="Report.id",
     )
+    claims: Mapped[list["Claim"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="Claim.id",
+    )
 
 
 class Paper(Base):
@@ -114,6 +119,11 @@ class Paper(Base):
         back_populates="paper",
         cascade="all, delete-orphan",
         order_by="Chunk.chunk_index",
+    )
+    claims: Mapped[list["Claim"]] = relationship(
+        back_populates="paper",
+        cascade="all, delete-orphan",
+        order_by="Claim.id",
     )
     session_links: Mapped[list["SessionPaper"]] = relationship(
         back_populates="paper",
@@ -217,6 +227,48 @@ class Report(Base):
     )
 
     session: Mapped["ResearchSession"] = relationship(back_populates="reports")
+
+
+class Claim(Base):
+    """Extracted scientific claim linked to a source paper, page, and quote."""
+
+    __tablename__ = "claims"
+    __table_args__ = (
+        Index(
+            "ix_claims_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_with={"m": 16, "ef_construction": 64},
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        index=True,
+    )
+    paper_id: Mapped[int] = mapped_column(
+        ForeignKey("papers.id", ondelete="CASCADE"),
+        index=True,
+    )
+    page_number: Mapped[int] = mapped_column(Integer)
+    claim_text: Mapped[str] = mapped_column(Text)
+    claim_type: Mapped[str] = mapped_column(String(32), default="finding")
+    quote: Mapped[str] = mapped_column(Text)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    verification_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(
+        EMBEDDING_VARIANT,
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+
+    session: Mapped["ResearchSession"] = relationship(back_populates="claims")
+    paper: Mapped["Paper"] = relationship(back_populates="claims")
 
 
 def create_db_engine(database_url: str) -> Engine:

@@ -127,7 +127,7 @@ def generate_structured[T: BaseModel](
     client: Any | None = None,
     cache_dir: Path | None = None,
     min_interval_seconds: float | None = None,
-    max_retries: int = 3,
+    max_retries: int = 4,
     clock_fn: Callable[[], float] = time.monotonic,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> tuple[T, LLMUsage]:

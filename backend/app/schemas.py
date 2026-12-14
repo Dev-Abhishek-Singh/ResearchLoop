@@ -177,3 +177,58 @@ class BaselineResponse(BaseModel):
     cached: bool
     latency_seconds: float
     content: str
+
+
+class ExtractedClaimDraft(BaseModel):
+    """Single structured claim proposed by the LLM with its supporting quote."""
+
+    claim_text: str = Field(min_length=10)
+    claim_type: Literal["finding", "method", "limitation", "dataset"] = "finding"
+    page_number: int = Field(ge=1)
+    quote: str = Field(min_length=10)
+
+
+class PaperClaimsDraft(BaseModel):
+    """List of structured claims extracted from a single paper."""
+
+    claims: list[ExtractedClaimDraft] = Field(default_factory=list)
+
+
+class ClaimSummary(BaseModel):
+    """API schema for a stored claim with page, quote, and verification status."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    session_id: int
+    paper_id: int
+    paper_title: str | None = None
+    page_number: int
+    claim_text: str
+    claim_type: str
+    quote: str
+    verified: bool
+    verification_reason: str | None
+
+
+class ExtractClaimsRequest(BaseModel):
+    """Optional parameters for Phase 3 claim extraction and quote verification."""
+
+    max_claims_per_paper: int = Field(default=8, ge=1, le=20)
+    paper_ids: list[int] | None = None
+
+
+class ExtractClaimsResponse(BaseModel):
+    """Summary of extracted claims, verified survivors, and dropped counts."""
+
+    session_id: int
+    model: str
+    papers_processed: int
+    total_extracted: int
+    verified_count: int
+    unverified_count: int
+    prompt_tokens: int
+    output_tokens: int
+    cached_calls: int
+    verified_claims: list[ClaimSummary] = Field(default_factory=list)
+    rejected_claims: list[ClaimSummary] = Field(default_factory=list)
