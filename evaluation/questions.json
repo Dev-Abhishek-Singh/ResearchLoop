@@ -1,0 +1,76 @@
+[
+  {
+    "id": "q01",
+    "topic": "GNN-IDS Core",
+    "question": "graph neural networks for network intrusion detection",
+    "session_id": 1,
+    "notes": "Primary benchmark corpus already ingested (15 extracted papers, 95 verified claims, 15 unverified dropped)."
+  },
+  {
+    "id": "q02",
+    "topic": "Federated GNN-IDS",
+    "question": "federated graph neural networks for intrusion detection",
+    "session_id": 2,
+    "notes": "Secondary workflow session created in Phase 6 (paused at Gate 2 with 17 candidates)."
+  },
+  {
+    "id": "q03",
+    "topic": "Adversarial Robustness",
+    "question": "adversarial structural attacks and defenses on graph neural network intrusion detection systems",
+    "notes": "Targets evasion robustness in problem-space and feature-space packet graphs."
+  },
+  {
+    "id": "q04",
+    "topic": "Self-Supervised GNN-IDS",
+    "question": "self-supervised contrastive graph neural networks for zero-day network intrusion detection",
+    "notes": "Targets label scarcity and unseen attack families across flow datasets."
+  },
+  {
+    "id": "q05",
+    "topic": "Temporal & Dynamic Flow Graphs",
+    "question": "temporal dynamic graph neural networks for real-time network intrusion detection",
+    "notes": "Focuses on evolving host-flow graphs vs static snapshot flow graphs."
+  },
+  {
+    "id": "q06",
+    "topic": "Encrypted Traffic GNN",
+    "question": "graph neural networks for encrypted malicious network traffic classification",
+    "notes": "Evaluates header/flow-graph topological representations under TLS encryption."
+  },
+  {
+    "id": "q07",
+    "topic": "IoT & Industrial Botnets",
+    "question": "edge-based graph neural networks for IoT and CAN bus intrusion detection",
+    "notes": "Focuses on resource-constrained IoT and automotive CAN topologies."
+  },
+  {
+    "id": "q08",
+    "topic": "Class Imbalance",
+    "question": "handling severe class imbalance in graph neural network intrusion detection benchmarks",
+    "notes": "Examines minority attack recall on CIC-IDS2017, UNSW-NB15, and NF-CSE-CIC-IDS2018."
+  },
+  {
+    "id": "q09",
+    "topic": "Cross-Dataset Generalization",
+    "question": "cross-dataset transferability and concept drift in graph-based network intrusion detection",
+    "notes": "Examines domain shift when training on synthetic lab traces and testing on live traffic."
+  },
+  {
+    "id": "q10",
+    "topic": "Explainability & Alert Triage",
+    "question": "explainable graph neural networks for SOC network intrusion alert triage",
+    "notes": "Evaluates fidelity and latency of subgraph explanations for analysts."
+  },
+  {
+    "id": "q11",
+    "topic": "Heterogeneous Host-Flow Graphs",
+    "question": "heterogeneous graph neural networks combining host logs and network flows for APT detection",
+    "notes": "Focuses on provenance graphs fused with NetFlow telemetry."
+  },
+  {
+    "id": "q12",
+    "topic": "Latency & Scalability",
+    "question": "inference latency and memory scaling of graph neural networks on high-throughput network links",
+    "notes": "Evaluates packet-rate throughput bottlenecks compared to tree ensembles."
+  }
+]

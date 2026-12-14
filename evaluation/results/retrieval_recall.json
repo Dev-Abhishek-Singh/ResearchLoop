@@ -1,0 +1,129 @@
+{
+  "generated_at": "2026-12-14T06:21:48.991654+00:00",
+  "session_id": 1,
+  "session_question": "graph neural networks for network intrusion detection",
+  "session_corpus_size": 15,
+  "discovery_pool_size": 69,
+  "queries_evaluated": [
+    "graph neural networks for network intrusion detection"
+  ],
+  "survey": {
+    "openalex_id": "https://openalex.org/W4376480418",
+    "title": "Graph Neural Networks for Intrusion Detection: A Survey",
+    "year": 2023,
+    "doi": "https://doi.org/10.1109/access.2023.3275789",
+    "total_referenced_works": 133,
+    "resolved_referenced_works": 130
+  },
+  "extracted_corpus_recall": 0.0231,
+  "extracted_matched_count": 3,
+  "discovery_pool_recall": 0.0385,
+  "discovery_matched_count": 5,
+  "total_references_checked": 130,
+  "extracted_matched_references": [
+    {
+      "title": "E-GraphSAGE: A Graph Neural Network based Intrusion Detection System for IoT",
+      "doi": "10.1109/noms54207.2022.9789878",
+      "match_reason": "doi"
+    },
+    {
+      "title": "Unveiling the potential of Graph Neural Networks for robust Intrusion Detection",
+      "doi": "10.1145/3543146.3543171",
+      "match_reason": "doi"
+    },
+    {
+      "title": "Anomal-E: A self-supervised network intrusion detection system based on graph neural networks",
+      "doi": "10.1016/j.knosys.2022.110030",
+      "match_reason": "doi"
+    }
+  ],
+  "discovery_matched_references": [
+    {
+      "title": "E-GraphSAGE: A Graph Neural Network based Intrusion Detection System for IoT",
+      "doi": "10.1109/noms54207.2022.9789878",
+      "match_reason": "doi"
+    },
+    {
+      "title": "Unveiling the potential of Graph Neural Networks for robust Intrusion Detection",
+      "doi": "10.1145/3543146.3543171",
+      "match_reason": "doi"
+    },
+    {
+      "title": "Anomal-E: A self-supervised network intrusion detection system based on graph neural networks",
+      "doi": "10.1016/j.knosys.2022.110030",
+      "match_reason": "doi"
+    },
+    {
+      "title": "Hierarchical Adversarial Attacks Against Graph-Neural-Network-Based IoT Network Intrusion Detection System",
+      "doi": "10.1109/jiot.2021.3130434",
+      "match_reason": "doi"
+    },
+    {
+      "title": "Graph-based Solutions with Residuals for Intrusion Detection: the Modified E-GraphSAGE and E-ResGAT Algorithms",
+      "doi": "10.48550/arxiv.2111.13597",
+      "match_reason": "arxiv_id"
+    }
+  ],
+  "missed_references_sample": [
+    {
+      "title": "Long Short-Term Memory",
+      "doi": "10.1162/neco.1997.9.8.1735"
+    },
+    {
+      "title": "Efficient Estimation of Word Representations in Vector Space",
+      "doi": "10.48550/arxiv.1301.3781"
+    },
+    {
+      "title": "Distributed Representations of Words and Phrases and their Compositionality",
+      "doi": "10.48550/arxiv.1310.4546"
+    },
+    {
+      "title": "Neural Machine Translation by Jointly Learning to Align and Translate",
+      "doi": "10.48550/arxiv.1409.0473"
+    },
+    {
+      "title": "Empirical Evaluation of Gated Recurrent Neural Networks on Sequence Modeling",
+      "doi": "10.48550/arxiv.1412.3555"
+    },
+    {
+      "title": "A Fast Learning Algorithm for Deep Belief Nets",
+      "doi": "10.1162/neco.2006.18.7.1527"
+    },
+    {
+      "title": "The Graph Neural Network Model",
+      "doi": "10.1109/tnn.2008.2005605"
+    },
+    {
+      "title": "DeepWalk: online learning of social representations",
+      "doi": "10.1145/2623330.2623732"
+    },
+    {
+      "title": "Stacked Denoising Autoencoders: Learning Useful Representations in a Deep Network with a Local Denoising Criterion",
+      "doi": ""
+    },
+    {
+      "title": "Convolutional networks for images, speech, and time series",
+      "doi": ""
+    },
+    {
+      "title": "A new model for learning in graph domains",
+      "doi": "10.1109/ijcnn.2005.1555942"
+    },
+    {
+      "title": "Reasoning With Neural Tensor Networks for Knowledge Base Completion",
+      "doi": ""
+    },
+    {
+      "title": "Toward developing a systematic approach to generate benchmark datasets for intrusion detection",
+      "doi": "10.1016/j.cose.2011.12.012"
+    },
+    {
+      "title": "An empirical comparison of botnet detection methods",
+      "doi": "10.1016/j.cose.2014.05.011"
+    },
+    {
+      "title": "Network representation learning with rich text information",
+      "doi": ""
+    }
+  ]
+}
