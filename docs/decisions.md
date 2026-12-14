@@ -43,3 +43,22 @@ Locked in `backend/uv.lock` on 2026-12-14 after checking current docs and PyPI c
 - **`langgraph==1.3.3` & `langgraph-checkpoint-postgres==3.3.0`:** Postgres checkpointer (`PostgresSaver.from_conn_string(...)`) verified on PyPI (2026-12-14).
 - **`fastembed==0.9.1` & `pymupdf==2.2`:** Verified Python 3.13 support on PyPI (2026-12-14).
 - **Open note for Phase 1:** `AGENTS.md` lists `arXiv API and Semantic Scholar API`, while `docs/proposed.pdf` (updated 2026-12-14) specifies `arXiv and OpenAlex` (`OPENALEX_API_KEY`) because Semantic Scholar no longer issues API keys to free email addresses. Confirm preference before implementing `search.py` in Phase 1.
+
+## 2026-12-14 — Phase 1 Search, Deduplication, and PDF Extraction
+
+### 1. OpenAlex Works API and `abstract_inverted_index`
+- **Choice:** `GET https://api.openalex.org/works` with `filter=is_oa:true`, `per_page=40`, `select=id,doi,display_name,publication_year,authorships,abstract_inverted_index,best_oa_location,open_access,primary_location,locations,ids`, and optional `api_key` from `OPENALEX_API_KEY`.
+- **Why:** OpenAlex includes a `$1.00/day` budget with a free key (and `$0.10/day` keyless fallback observed on `2026-12-14` at `$0.001`/search). Because `best_oa_location.pdf_url` can be `null` when a publisher landing page outranks an arXiv repository copy, `_extract_openalex_pdf_url` falls back through `locations[*].pdf_url`, `primary_location.pdf_url`, `open_access.oa_url`, and `ids.arxiv` (`https://arxiv.org/pdf/{arxiv_id}.pdf`). Abstracts are rebuilt from `abstract_inverted_index` and search results are cached to `data/cache/search/openalex/` without storing `api_key`.
+- **Sources checked:**
+  - [OpenAlex Works documentation](https://docs.openalex.org/api-entities/works) (checked 2026-12-14)
+  - [OpenAlex Authentication & Pricing](https://docs.openalex.org/how-to-use-the-api/api-overview) (checked 2026-12-14)
+
+### 2. arXiv Atom API and rate-limit handling
+- **Choice:** `GET https://export.arxiv.org/api/query` parsed with `feedparser==6.0.14`, thread-safe 3-second minimum spacing via `_throttle_arxiv`, disk cache under `data/cache/search/arxiv/`, bounded retry on `429`/`503`, and explicit `SearchRateLimitError` when `429` persists.
+- **Why:** arXiv mandates 3 seconds between requests; during live testing on `2026-12-14`, `export.arxiv.org` returned `HTTP/2 429` (`Rate exceeded.`) for the egress IP, so `discover_and_extract_papers` logs and reports per-source errors in `failures` while continuing with OpenAlex results unless all search backends fail.
+- **Source checked:** [arXiv API User's Manual](https://info.arxiv.org/help/api/user-manual.html) (checked 2026-12-14).
+
+### 3. PDF download validation and PyMuPDF `2.2` page extraction
+- **Choice:** Streaming atomic `.part` download with `%PDF-` header validation (rejecting HTML paywalls and HTTP 4xx), 50 MB size cap, and `pymupdf.open()` using `TEXTFLAGS_TEXT & ~TEXT_PRESERVE_LIGATURES` plus `\x00` NUL-byte removal (PostgreSQL `TEXT` rejects NUL bytes). Documents with fewer than 100 non-whitespace characters raise `ScannedPDFError`.
+- **Why:** Preserving natural block reading order (`get_text("text")` without `sort=True`) avoids interleaving two-column academic text, while expanding ligatures (`fi`, `fl`) prepares clean 1-indexed `paper_pages` rows for Phase 2 chunking and Phase 3 quote checks.
+- **Source checked:** [PyMuPDF Text Extraction Docs](https://pymupdf.readthedocs.io/en/latest/page.html) and `pymupdf==2.2` runtime flags inspection (checked 2026-12-14).
