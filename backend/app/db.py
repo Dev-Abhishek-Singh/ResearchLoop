@@ -54,6 +54,10 @@ class ResearchSession(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     question: Mapped[str] = mapped_column(Text)
     plan: Mapped[dict[str, Any] | None] = mapped_column(JSON_VARIANT, nullable=True)
+    gap_matrix: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON_VARIANT,
+        nullable=True,
+    )
     status: Mapped[str] = mapped_column(String(32), default="created")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -83,6 +87,16 @@ class ResearchSession(Base):
         back_populates="session",
         cascade="all, delete-orphan",
         order_by="ClaimRelation.id",
+    )
+    gaps: Mapped[list["Gap"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="Gap.id",
+    )
+    experiments: Mapped[list["ExperimentPlan"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="ExperimentPlan.id",
     )
 
 
@@ -319,6 +333,96 @@ class ClaimRelation(Base):
     session: Mapped["ResearchSession"] = relationship(back_populates="relations")
     claim_a: Mapped["Claim"] = relationship(foreign_keys=[claim_a_id])
     claim_b: Mapped["Claim"] = relationship(foreign_keys=[claim_b_id])
+
+
+class Gap(Base):
+    """Candidate research gap derived from method x dataset matrix and verified."""
+
+    __tablename__ = "gaps"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text)
+    method_name: Mapped[str] = mapped_column(String(128))
+    dataset_name: Mapped[str] = mapped_column(String(128))
+    why_proposed: Mapped[str] = mapped_column(Text)
+    supporting_claim_ids: Mapped[list[int]] = mapped_column(JSON_VARIANT, default=list)
+    supporting_relation_ids: Mapped[list[int]] = mapped_column(
+        JSON_VARIANT,
+        default=list,
+    )
+    queries_used: Mapped[list[str]] = mapped_column(JSON_VARIANT, default=list)
+    counter_search_query: Mapped[str] = mapped_column(Text)
+    counter_search_result: Mapped[dict[str, Any]] = mapped_column(
+        JSON_VARIANT,
+        default=dict,
+    )
+    status: Mapped[str] = mapped_column(String(32), default="candidate", index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    session: Mapped["ResearchSession"] = relationship(back_populates="gaps")
+    experiments: Mapped[list["ExperimentPlan"]] = relationship(
+        back_populates="gap",
+        cascade="all, delete-orphan",
+        order_by="ExperimentPlan.id",
+    )
+
+
+class ExperimentPlan(Base):
+    """Structured experimental validation plan targeting a chosen research gap."""
+
+    __tablename__ = "experiments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        index=True,
+    )
+    gap_id: Mapped[int] = mapped_column(
+        ForeignKey("gaps.id", ondelete="CASCADE"),
+        index=True,
+    )
+    hypothesis: Mapped[str] = mapped_column(Text)
+    baseline: Mapped[str] = mapped_column(Text)
+    independent_variables: Mapped[list[str]] = mapped_column(
+        JSON_VARIANT,
+        default=list,
+    )
+    dependent_variables: Mapped[list[str]] = mapped_column(JSON_VARIANT, default=list)
+    control_variables: Mapped[list[str]] = mapped_column(JSON_VARIANT, default=list)
+    dataset: Mapped[str] = mapped_column(Text)
+    metrics: Mapped[list[str]] = mapped_column(JSON_VARIANT, default=list)
+    procedure: Mapped[list[str]] = mapped_column(JSON_VARIANT, default=list)
+    expected_outcome: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(32), default="draft", index=True)
+    model: Mapped[str] = mapped_column(String(128))
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    session: Mapped["ResearchSession"] = relationship(back_populates="experiments")
+    gap: Mapped["Gap"] = relationship(back_populates="experiments")
 
 
 def create_db_engine(database_url: str) -> Engine:

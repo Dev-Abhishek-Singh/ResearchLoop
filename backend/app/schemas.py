@@ -297,3 +297,193 @@ class RelateClaimsResponse(BaseModel):
     cached_calls: int
     contradictions: list[RelationDetail] = Field(default_factory=list)
     relations: list[RelationDetail] = Field(default_factory=list)
+
+
+GapStatus = Literal[
+    "candidate",
+    "weakened_by_counter_search",
+    "approved",
+    "rejected",
+]
+ExperimentStatus = Literal["draft", "approved", "rejected", "edited"]
+
+
+class MatrixCellDraft(BaseModel):
+    """Observed method x dataset cell returned by the LLM from session claims."""
+
+    method_name: str
+    dataset_name: str
+    paper_ids: list[int] = Field(default_factory=list)
+    claim_ids: list[int] = Field(default_factory=list)
+    summary: str
+
+
+class CandidateGapDraft(BaseModel):
+    """Single candidate gap proposed by the LLM from empty cells or tensions."""
+
+    title: str = Field(min_length=5)
+    method_name: str = Field(min_length=2)
+    dataset_name: str = Field(min_length=2)
+    description: str = Field(min_length=15)
+    why_proposed: str = Field(min_length=15)
+    supporting_claim_ids: list[int] = Field(default_factory=list)
+    supporting_relation_ids: list[int] = Field(default_factory=list)
+    counter_search_query: str = Field(min_length=5)
+
+
+class GapAnalysisDraft(BaseModel):
+    """Structured LLM output for the method x dataset matrix and candidate gaps."""
+
+    methods: list[str] = Field(min_length=2, max_length=10)
+    datasets: list[str] = Field(min_length=2, max_length=10)
+    observed_cells: list[MatrixCellDraft] = Field(default_factory=list)
+    candidate_gaps: list[CandidateGapDraft] = Field(min_length=1, max_length=8)
+
+
+class MatrixCellOut(BaseModel):
+    """Validated matrix cell linking method and dataset to verified DB records."""
+
+    method_name: str
+    dataset_name: str
+    covered: bool
+    paper_ids: list[int] = Field(default_factory=list)
+    claim_ids: list[int] = Field(default_factory=list)
+    summary: str = ""
+
+
+class GapMatrixOut(BaseModel):
+    """Complete method x dataset coverage matrix for a session corpus."""
+
+    corpus_size: int
+    methods: list[str]
+    datasets: list[str]
+    cells: list[MatrixCellOut]
+
+
+class CounterSearchHit(BaseModel):
+    """Single literature hit returned during gap counter-search."""
+
+    title: str
+    year: int | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    openalex_id: str | None = None
+    pdf_url: str | None = None
+    source: str
+    matches_method_and_dataset: bool = False
+
+
+class CounterSearchResult(BaseModel):
+    """Structured record of the counter-search attempt for one candidate gap."""
+
+    query: str
+    hits_count: int
+    matched_hits_count: int
+    source_errors: list[str] = Field(default_factory=list)
+    top_hits: list[CounterSearchHit] = Field(default_factory=list)
+
+
+class GapDetail(BaseModel):
+    """API schema for a candidate gap with provenance and counter-search."""
+
+    id: int
+    session_id: int
+    title: str
+    description: str
+    method_name: str
+    dataset_name: str
+    why_proposed: str
+    supporting_claim_ids: list[int]
+    supporting_relation_ids: list[int]
+    queries_used: list[str]
+    counter_search_query: str
+    counter_search_result: CounterSearchResult
+    status: str
+
+
+class GapUpdateRequest(BaseModel):
+    """Payload for approving, rejecting, or editing a candidate gap."""
+
+    status: GapStatus | None = None
+    title: str | None = Field(default=None, min_length=5)
+    description: str | None = Field(default=None, min_length=15)
+
+
+class FindGapsRequest(BaseModel):
+    """Optional parameters for Phase 5 gap matrix and counter-search."""
+
+    include_unverified: bool = False
+
+
+class GapAnalysisResponse(BaseModel):
+    """Complete Phase 5 gap matrix and counter-searched candidate gaps."""
+
+    session_id: int
+    model: str
+    corpus_size: int
+    queries_used: list[str]
+    matrix: GapMatrixOut
+    gaps: list[GapDetail]
+    prompt_tokens: int = 0
+    output_tokens: int = 0
+    cached: bool = False
+
+
+class ExperimentPlanDraft(BaseModel):
+    """Structured LLM output defining a concrete validation experiment."""
+
+    hypothesis: str = Field(min_length=15)
+    baseline: str = Field(min_length=5)
+    independent_variables: list[str] = Field(min_length=1)
+    dependent_variables: list[str] = Field(min_length=1)
+    control_variables: list[str] = Field(default_factory=list)
+    dataset: str = Field(min_length=3)
+    metrics: list[str] = Field(min_length=1)
+    procedure: list[str] = Field(min_length=2)
+    expected_outcome: str = Field(min_length=10)
+
+
+class ExperimentRequest(BaseModel):
+    """Request payload for planning an experiment around a chosen gap."""
+
+    gap_id: int | None = None
+
+
+class ExperimentUpdateRequest(BaseModel):
+    """Payload to accept, reject, or edit an experiment plan in the UI."""
+
+    status: ExperimentStatus | None = None
+    hypothesis: str | None = Field(default=None, min_length=10)
+    baseline: str | None = Field(default=None, min_length=3)
+    independent_variables: list[str] | None = None
+    dependent_variables: list[str] | None = None
+    control_variables: list[str] | None = None
+    dataset: str | None = Field(default=None, min_length=3)
+    metrics: list[str] | None = None
+    procedure: list[str] | None = None
+    expected_outcome: str | None = None
+
+
+class ExperimentPlanDetail(BaseModel):
+    """API representation of a saved experiment plan."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    session_id: int
+    gap_id: int
+    hypothesis: str
+    baseline: str
+    independent_variables: list[str]
+    dependent_variables: list[str]
+    control_variables: list[str]
+    dataset: str
+    metrics: list[str]
+    procedure: list[str]
+    expected_outcome: str
+    status: str
+    model: str
+    prompt_tokens: int
+    output_tokens: int
+    latency_seconds: float
+    cached: bool = False
