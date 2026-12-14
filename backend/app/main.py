@@ -15,9 +15,15 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
+from app.baseline import (
+    BaselineCorpusEmptyError,
+    BaselineSessionNotFoundError,
+    run_baseline_rag,
+)
 from app.config import Settings, get_settings
 from app.db import (
     Paper,
+    Report,
     ResearchSession,
     SessionPaper,
     check_database_health,
@@ -25,11 +31,15 @@ from app.db import (
     create_session_factory,
     get_db,
 )
+from app.llm import LLMConfigurationError, LLMError, LLMRateLimitError
 from app.schemas import (
+    BaselineRequest,
+    BaselineResponse,
     DiscoverRequest,
     DiscoverResponse,
     PaperDetail,
     PaperSummary,
+    ReportSummary,
 )
 from app.search import (
     SearchError,
@@ -213,3 +223,85 @@ def get_paper_detail(
             detail=f"Paper {paper_id} not found.",
         )
     return PaperDetail.model_validate(paper)
+
+
+@app.post("/sessions/{session_id}/baseline", response_model=BaselineResponse)
+def generate_baseline_report(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    payload: BaselineRequest | None = None,
+) -> BaselineResponse:
+    """Chunk, embed locally, retrieve top-k passages, and draft a baseline RAG report.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        settings: Validated application settings.
+        payload: Optional retrieval count overrides.
+
+    Returns:
+        BaselineResponse containing the Markdown report and retrieval/token stats.
+
+    Raises:
+        HTTPException: 404/400 on bad input, or 429/502/503 on LLM failure.
+    """
+    top_k = payload.top_k if payload is not None else settings.rag_top_k
+    try:
+        return run_baseline_rag(session, session_id, settings, top_k=top_k)
+    except BaselineSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except BaselineCorpusEmptyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/sessions/{session_id}/reports", response_model=list[ReportSummary])
+def list_session_reports(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+) -> list[ReportSummary]:
+    """List saved reports for a research session.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+
+    Returns:
+        List of ReportSummary objects ordered newest last.
+
+    Raises:
+        HTTPException: 404 if the session ID does not exist.
+    """
+    research_session = session.get(ResearchSession, session_id)
+    if research_session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session {session_id} not found.",
+        )
+
+    stmt = (
+        select(Report).where(Report.session_id == session_id).order_by(Report.id.asc())
+    )
+    reports = session.scalars(stmt).all()
+    return [ReportSummary.model_validate(report) for report in reports]
