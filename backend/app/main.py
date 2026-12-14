@@ -7,10 +7,12 @@ Pipeline stage: outer API boundary orchestrating health checks and pipeline runs
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from langgraph.checkpoint.postgres import PostgresSaver
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
@@ -53,7 +55,20 @@ from app.gaps import (
     list_session_gaps,
     update_gap,
 )
+from app.graph import (
+    WorkflowSessionNotFoundError,
+    build_workflow_graph,
+    create_checkpointer_pool,
+    get_workflow_status,
+    resume_workflow_session,
+    start_workflow_session,
+)
 from app.llm import LLMConfigurationError, LLMError, LLMRateLimitError
+from app.report import (
+    ReportNoClaimsError,
+    ReportSessionNotFoundError,
+    generate_full_report,
+)
 from app.schemas import (
     BaselineRequest,
     BaselineResponse,
@@ -66,6 +81,8 @@ from app.schemas import (
     ExtractClaimsRequest,
     ExtractClaimsResponse,
     FindGapsRequest,
+    FullReportRequest,
+    FullReportResponse,
     GapAnalysisResponse,
     GapDetail,
     GapUpdateRequest,
@@ -77,6 +94,10 @@ from app.schemas import (
     RelationLabel,
     RelationUpdateRequest,
     ReportSummary,
+    SessionSummary,
+    WorkflowResumeRequest,
+    WorkflowStartRequest,
+    WorkflowStatusResponse,
 )
 from app.search import (
     SearchError,
@@ -115,9 +136,14 @@ async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
     engine = create_db_engine(settings.database_url)
     fastapi_app.state.engine = engine
     fastapi_app.state.session_factory = create_session_factory(engine)
+    fastapi_app.state.checkpointer_pool = None
+    fastapi_app.state.workflow_graph = None
     try:
         yield
     finally:
+        pool = getattr(fastapi_app.state, "checkpointer_pool", None)
+        if pool is not None:
+            pool.close()
         engine.dispose()
 
 
@@ -126,6 +152,56 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def get_workflow_graph(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> Any:
+    """Return compiled LangGraph workflow backed by PostgreSQL checkpoints.
+
+    Args:
+        request: Incoming FastAPI request holding app.state.
+        settings: Validated application settings.
+
+    Returns:
+        Compiled LangGraph StateGraph.
+
+    Raises:
+        RuntimeError: If session_factory is uninitialized.
+    """
+    existing = getattr(request.app.state, "workflow_graph", None)
+    if existing is not None:
+        return existing
+
+    session_factory = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        raise RuntimeError("Database session factory is not initialized.")
+
+    pool = create_checkpointer_pool(settings.database_url)
+    checkpointer = PostgresSaver(pool)
+    checkpointer.setup()
+    graph = build_workflow_graph(
+        checkpointer,
+        session_factory=session_factory,
+        settings=settings,
+    )
+    request.app.state.checkpointer_pool = pool
+    request.app.state.workflow_graph = graph
+    return graph
 
 
 @app.get("/health")
@@ -804,5 +880,213 @@ def patch_experiment(
     except ExperimentNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/sessions", response_model=list[SessionSummary])
+def list_sessions(
+    session: Annotated[Session, Depends(get_db)],
+) -> list[SessionSummary]:
+    """List all research sessions newest first.
+
+    Args:
+        session: Request-scoped database session.
+
+    Returns:
+        List of SessionSummary objects.
+
+    Raises:
+        None.
+    """
+    rows = session.scalars(
+        select(ResearchSession).order_by(ResearchSession.id.desc())
+    ).all()
+    return [SessionSummary.model_validate(row) for row in rows]
+
+
+@app.post("/sessions/{session_id}/report", response_model=FullReportResponse)
+def generate_session_report(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    payload: FullReportRequest | None = None,
+) -> FullReportResponse:
+    """Synthesize verified claims, relations, gaps, and experiment into Markdown.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        settings: Validated application settings.
+        payload: Optional flags (kept False/True outside Phase 7 ablations).
+
+    Returns:
+        FullReportResponse containing Markdown and database-rendered references.
+
+    Raises:
+        HTTPException: 404/400 on bad input, or 429/502/503 on LLM failure.
+    """
+    include_unverified = payload.include_unverified if payload is not None else False
+    include_relations = payload.include_relations if payload is not None else True
+    try:
+        return generate_full_report(
+            session,
+            session_id,
+            settings,
+            include_unverified=include_unverified,
+            include_relations=include_relations,
+        )
+    except ReportSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ReportNoClaimsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.post("/workflows/start", response_model=WorkflowStatusResponse)
+def start_workflow(
+    payload: WorkflowStartRequest,
+    session: Annotated[Session, Depends(get_db)],
+    workflow_graph: Annotated[Any, Depends(get_workflow_graph)],
+) -> WorkflowStatusResponse:
+    """Start a new checkpointed LangGraph workflow until Gate 1 approval.
+
+    Args:
+        payload: Research question and target paper count.
+        session: Request-scoped database session.
+        workflow_graph: Compiled LangGraph StateGraph.
+
+    Returns:
+        WorkflowStatusResponse paused at approve_plan.
+
+    Raises:
+        HTTPException: 429/502/503 on LLM failure.
+    """
+    try:
+        return start_workflow_session(
+            workflow_graph,
+            session,
+            payload.question,
+            target_papers=payload.target_papers,
+        )
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/sessions/{session_id}/workflow", response_model=WorkflowStatusResponse)
+def get_session_workflow(
+    session_id: int,
+    session: Annotated[Session, Depends(get_db)],
+    workflow_graph: Annotated[Any, Depends(get_workflow_graph)],
+) -> WorkflowStatusResponse:
+    """Inspect persisted LangGraph workflow state and pending approval gate.
+
+    Args:
+        session_id: Database ID of the research session.
+        session: Request-scoped database session.
+        workflow_graph: Compiled LangGraph StateGraph.
+
+    Returns:
+        WorkflowStatusResponse read from PostgreSQL checkpoints.
+
+    Raises:
+        HTTPException: 404 if session_id does not exist.
+    """
+    try:
+        return get_workflow_status(workflow_graph, session, session_id)
+    except WorkflowSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@app.post(
+    "/sessions/{session_id}/workflow/resume",
+    response_model=WorkflowStatusResponse,
+)
+def resume_session_workflow(
+    session_id: int,
+    payload: WorkflowResumeRequest,
+    session: Annotated[Session, Depends(get_db)],
+    workflow_graph: Annotated[Any, Depends(get_workflow_graph)],
+) -> WorkflowStatusResponse:
+    """Resume a paused LangGraph approval gate from PostgreSQL checkpoints.
+
+    Args:
+        session_id: Database ID of the research session.
+        payload: User approval payload for the active gate.
+        session: Request-scoped database session.
+        workflow_graph: Compiled LangGraph StateGraph.
+
+    Returns:
+        Updated WorkflowStatusResponse after progressing to the next gate or end.
+
+    Raises:
+        HTTPException: 404 on missing session, or 429/502/503 on pipeline error.
+    """
+    try:
+        return resume_workflow_session(
+            workflow_graph,
+            session,
+            session_id,
+            payload.decision,
+        )
+    except WorkflowSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except LLMConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except LLMRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+    except SearchError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
         ) from exc
