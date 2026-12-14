@@ -174,13 +174,21 @@ def render_full_report_markdown(
     Raises:
         None.
     """
+    verified_count = sum(1 for c in claims if c.verified)
+    unverified_included = len(claims) - verified_count
+    claims_summary = (
+        f"**Claims Included:** {len(claims)} "
+        f"({verified_count} verified, {unverified_included} unverified)"
+        if unverified_included > 0
+        else f"**Verified Claims:** {verified_count}"
+    )
     cited_ids_set: set[int] = set()
     lines: list[str] = [
         "# ResearchLoop Synthesis Report",
         "",
         f"**Research Question:** {question}",
         f"**Corpus Size:** {len(papers_by_id)} extracted papers | "
-        f"**Verified Claims:** {len(claims)} | "
+        f"{claims_summary} | "
         f"**Unverified Claims Dropped:** {unverified_dropped} | "
         f"**Cross-Paper Relations:** {len(relations)}",
         "",
@@ -367,7 +375,9 @@ def generate_full_report(
     all_claims = db.scalars(
         select(Claim).where(Claim.session_id == session_id).order_by(Claim.id.asc())
     ).all()
-    unverified_dropped = sum(1 for c in all_claims if not c.verified)
+    unverified_dropped = (
+        0 if include_unverified else sum(1 for c in all_claims if not c.verified)
+    )
     claims = (
         list(all_claims)
         if include_unverified
@@ -377,6 +387,7 @@ def generate_full_report(
         raise ReportNoClaimsError(
             f"Session {session_id} has no eligible claims for report generation."
         )
+    verified_in_run = sum(1 for c in claims if c.verified)
 
     relations: list[ClaimRelation] = []
     if include_relations:
@@ -472,7 +483,7 @@ def generate_full_report(
         kind=report_row.kind,
         model=report_row.model,
         corpus_size=len(papers_by_id),
-        verified_claims_count=len(claims),
+        verified_claims_count=verified_in_run,
         unverified_claims_dropped=unverified_dropped,
         relations_count=len(relations),
         cited_paper_ids=cited_ids,
