@@ -116,3 +116,20 @@ Locked in `backend/uv.lock` on 2026-12-14 after checking current docs and PyPI c
 
 ### 3. Editable structured experiment plan
 - **Choice:** `plan_experiment_for_gap()` in `backend/app/experiment.py` makes 1 `gemini-3.8-flash` call for a selected gap and persists `hypothesis`, `baseline`, `independent_variables`, `dependent_variables`, `control_variables`, `dataset`, `metrics`, `procedure`, and `expected_outcome` in `experiments`, editable via `PATCH /experiments/{id}`.
+
+## 2026-12-14 — Phase 6 LangGraph, MCP v2, and React UI
+
+### 1. LangGraph `1.3.3` with `PostgresSaver` `3.3.0` (`graph.py`)
+- **Choice:** `StateGraph` with JSON-serializable `WorkflowState` and three human-in-the-loop `interrupt()` gates (`approve_plan`, `approve_papers`, `approve_gap`), backed by `psycopg_pool.ConnectionPool` (`autocommit=True`, `prepare_threshold=0`, `row_factory=dict_row`) and `PostgresSaver(pool)` with `checkpointer.setup()` initialized lazily via `get_workflow_graph`.
+- **Why:** Inspecting `PostgresSaver` confirmed it accepts a sync `ConnectionPool` and requires `autocommit=True` + `row_factory=dict_row`. Deferring pool creation until `get_workflow_graph` allows offline unit tests (`TestClient` with `MemorySaver`) to run without a live Postgres server while production runs survive server restarts across gates.
+- **Source checked:** [LangGraph Postgres Checkpointer Docs](https://langchain-ai.github.io/langgraph/) and `langgraph-checkpoint-postgres==3.3.0` runtime inspection (checked 2026-12-14).
+
+### 2. MCP Python SDK `2.3.0` using `MCPServer` (`mcp_server.py`)
+- **Choice:** `from mcp.server import MCPServer` exposing `search_literature`, `get_verified_claims`, `get_candidate_gaps`, and `get_paper_pages`, runnable with `--transport stdio` or `--transport streamable-http`.
+- **Why:** `mcp>=2,<3` replaced `FastMCP` with `MCPServer` and uses `transport='streamable-http'` (verified via `inspect.signature(MCPServer.run)` on 2026-12-14).
+- **Source checked:** [MCP Python SDK v2 Docs](https://py.sdk.modelcontextprotocol.io/) (checked 2026-12-14).
+
+### 3. React 19, Vite 7, Tailwind CSS v4, and `@xyflow/react` `12.12.1` (`frontend/`)
+- **Choice:** TypeScript React app managed with `bun`, using `@tailwindcss/vite` (`@import "tailwindcss";`) and `@xyflow/react` (`import "@xyflow/react/dist/style.css"`), proxying `/api/*` to FastAPI on `127.0.0.1:8000`.
+- **Why:** Inspecting `node_modules/@xyflow/react/package.json` showed `@xyflow/react` exports `./dist/style.css` rather than `./style.css` in v12.12.1.
+- **Sources checked:** [Tailwind CSS v4 Vite Guide](https://tailwindcss.com/docs/installation/using-vite) and [React Flow Docs](https://reactflow.dev/) (checked 2026-12-14).

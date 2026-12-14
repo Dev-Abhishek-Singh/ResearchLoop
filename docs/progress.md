@@ -104,5 +104,26 @@
 - `uv run pytest -v`: 31 passed.
 - Live run: `uv run alembic upgrade head` (`0005 -> 0006`), `POST /sessions/1/gaps` (`gemini-3.8-flash`, `prompt_tokens=9711`, `output_tokens=1266`) built a `6x5` matrix (`9/30` covered cells) and proposed `3` corpus-qualified gaps (`2` survived OpenAlex counter-search as `candidate`, `1` flagged `weakened_by_counter_search`); `POST /sessions/1/experiment` (`gemini-3.8-flash`, `prompt_tokens=858`, `output_tokens=680`, `30.54s`) generated experiment `id=1` targeting gap `1` with a 6-step protocol.
 
+## Phase 6: LangGraph Workflow, Approval Routes, React UI, Claim Graph, MCP Server
+Status: complete (awaiting user approval before Phase 7).
+
+### Implemented
+- `backend/app/planner.py`: added `generate_research_plan` and `PlannerSessionNotFoundError` for structured research plan generation.
+- `backend/app/report.py`: added `build_full_report_prompt`, `render_full_report_markdown`, and `generate_full_report` (excludes unverified claims from synthesis by default, logs dropped unverified claims, enforces corpus-qualified wording, and renders references solely from PostgreSQL `papers` rows).
+- `backend/app/search.py`: added `search_and_store_candidates` and `ingest_approved_papers` for two-step paper approval and PDF ingestion.
+- `backend/app/graph.py`: implemented the 10-node LangGraph `StateGraph` (`WorkflowState`, `thread_id_for`, `to_psycopg_conn_string`, `create_checkpointer_pool`, `build_workflow_graph`, `start_workflow_session`, `get_workflow_status`, `resume_workflow_session`) with `PostgresSaver` checkpointing and three `interrupt()` gates (`approve_plan`, `approve_papers`, `approve_gap`), keeping nodes free of pre-interrupt DB side effects.
+- `backend/app/mcp_server.py`: implemented `MCPServer("ResearchLoop")` (`mcp>=2,<3`) exposing `search_literature`, `get_verified_claims`, `get_candidate_gaps`, and `get_paper_pages` over `stdio` or `streamable-http`.
+- `backend/app/schemas.py` and `backend/app/main.py`: added `CORSMiddleware`, lazy Postgres workflow initialization, `GET /sessions`, `POST /sessions/{id}/report`, `POST /workflows/start`, `GET /sessions/{id}/workflow`, and `POST /sessions/{id}/workflow/resume`.
+- `backend/tests/test_graph_report_mcp.py`: added unit tests for full cited report reference rendering/filtering, LangGraph `interrupt()` checkpoint survival across graph rebuilds, and `MCPServer` tool registration.
+- `frontend/`: built the React, TypeScript, Vite, Tailwind, and `@xyflow/react` workspace (`WorkflowGatePanel`, `ClaimGraph` with relation accept/edit/reject, `GapsAndExperimentPanel`, and `/api` Vite proxy).
+- `docs/decisions.md` and `docs/walkthrough/phase-6.md`: documented Phase 6 dependency verification notes and first-principles walkthrough with five viva questions and answers.
+
+### Verified
+- Live full cited report on Session 1 (`POST /sessions/1/report`): `HTTP 200`, `report_id=3`, `kind='full'`, `model='gemini-3.8-flash'`, `corpus_size=15`, `verified_claims_count=95`, `unverified_claims_dropped=15`, `relations_count=234`, `cited_paper_ids=[1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14, 15]`, `prompt_tokens=14481`, `output_tokens=2219`, `latency_seconds=38.496`.
+- Live server-restart survival on Session 2: `POST /workflows/start` paused at `approve_plan` (`status='planning'`); after killing and restarting the FastAPI server, `GET /sessions/2/workflow` returned `thread_id='session-2'`, `paused=True`, `pending_gate='approve_plan'`; `POST /sessions/2/workflow/resume` resumed cleanly to `status='papers_discovered'`, `pending_gate='approve_papers'` with `17` candidate papers.
+- Live MCP v2 check (`uv run python -m app.mcp_server --help` and live calls): Session 1 returned `95` verified claims and `3` gaps.
+- Live Vite frontend + proxy (`http://127.0.0.1:5173/` and `/api/sessions`): `HTTP/1.1 200 OK` and returned both sessions `[(2, 'papers_discovered'), (1, 'completed')]`.
+- Backend lint/tests (`uv run ruff format --check .`, `uv run ruff check .`, `uv run pytest -v`) and frontend production build (`bun run build`) passed cleanly.
+
 ### Next
-- Wait for user approval before starting Phase 6 (LangGraph workflow, approvals, React UI, claim graph, and MCP server).
+- Wait for user approval before starting Phase 7 (evaluation scripts, ablations, README, and final docs).
