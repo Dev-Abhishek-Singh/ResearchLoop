@@ -147,3 +147,10 @@ Locked in `backend/uv.lock` on 2026-12-14 after checking current docs and PyPI c
 ### 3. Honest survey retrieval recall & blank human-audit CSVs (`evaluation/run_retrieval_recall.py`, `evaluation/audit_tools.py`)
 - **Choice:** Queries OpenAlex `referenced_works` (`W4376480418`, IEEE Access 2023 GNN-IDS survey, 130 resolved references) against both the 15-paper extracted corpus and a 69-candidate discovery pool; exports blank CSVs under `evaluation/labels/` (`claim_audit_template.csv`, `relation_audit_rater1.csv`, `relation_audit_rater2.csv`, `report_rubric_template.csv`) alongside `score-kappa` and `score-relations` CLI subcommands.
 - **Why:** Prevents inventing synthetic human ratings while giving reproducible automated citation, quote-backing, and OpenAlex retrieval benchmarks.
+
+## 2026-12-14 — Frontend UI/UX Redesign with `shadcn/ui` (`radix-nova`)
+
+### 1. Tailwind CSS v4 + `shadcn@4.24.1` (`radix-nova`, `Geist Variable`)
+- **Choice:** Initialized `shadcn/ui` (`radix-nova` style, `radix-ui` unified primitives, `cn` utility package, `@fontsource-variable/geist`) with Vite `@/*` path aliases in `vite.config.ts`, `tsconfig.json`, and `tsconfig.app.json`, plus 17 semantic components under `frontend/src/components/ui/` and `react-markdown` + `remark-gfm` for report prose rendering.
+- **Why:** Replaces plain utility boxes and raw `<pre>` dumps with accessible Radix UI primitives, clean studio workbench layout (session rail, linear `PipelineStepper`, interactive paper-filtered claims + dropped-quote inspector, custom ReactFlow claim nodes, matrix tooltips, expandable counter-search hits, formatted Markdown reports, and light/dark CSS token support) without modifying any backend API contracts (`src/api.ts`, `src/types.ts`).
+- **Source checked:** [shadcn/ui Vite & Tailwind v4 Docs](https://ui.shadcn.com/docs/installation/vite) and `shadcn@4.24.1` CLI/package inspection (checked 2026-12-14).

@@ -152,3 +152,11 @@ Status: complete.
 
 ### Next
 - Complete human grading templates in `evaluation/labels/` when ready for viva scoring with `evaluation/audit_tools.py score-kappa` and `score-relations`.
+
+## UI/UX Redesign (`shadcn/ui` Workbench)
+Status: built and type-checked (`tsc -b && vite build` clean); API contracts (`src/api.ts`, `src/types.ts`) unchanged. Live Chrome inspection in the browser subagent could not run in this session because `chrome_devtools` MCP was not attached.
+
+### Implemented
+- `frontend/components.json`, `frontend/vite.config.ts`, `frontend/tsconfig*.json`, `frontend/src/index.css`: configured `@/` path aliases and `shadcn@4.24.1` (`radix-nova`, `radix-ui`, `@fontsource-variable/geist`, CSS OKLCH theme tokens, Light/Dark mode, and `.research-prose` Markdown typography).
+- `frontend/src/components/ui/`: added `shadcn/ui` primitives (`alert`, `badge`, `button`, `card`, `checkbox`, `dialog`, `input`, `label`, `radio-group`, `scroll-area`, `select`, `separator`, `sheet`, `table`, `tabs`, `textarea`, `tooltip`).
+- `frontend/src/App.tsx`, `PipelineStepper.tsx`, `WorkflowGatePanel.tsx`, `ClaimGraph.tsx`, `GapsAndExperimentPanel.tsx`, `MarkdownReport.tsx`: built two-column session workbench shell, `New Workflow` dialog, interactive stage stepper, searchable Gate 2 curation list, custom `@xyflow/react` `ClaimNodeView` + MiniMap + adjudication panel, clickable paper->claims filter + dropped-claim inspector, Method x Dataset matrix with hover tooltips and counter-search hit drilldowns, and formatted vs. raw Markdown reports with clipboard copy.
