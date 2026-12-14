@@ -88,3 +88,21 @@
 
 ### Next
 - Wait for user approval before starting Phase 5 (gap matrix, counter-search, and experiment plan).
+
+## Phase 5: Gap Matrix, Counter-Search, and Experiment Plan — Complete (2026-12-14)
+
+### Completed
+- Added `Gap` (`gaps`), `ExperimentPlan` (`experiments`), and `ResearchSession.gap_matrix` in `backend/app/db.py` with Alembic migration `0006_add_gaps_and_experiments.py` and Phase 5 schemas in `backend/app/schemas.py`.
+- Implemented `backend/app/gaps.py` (`ensure_corpus_qualified_wording`, `run_counter_search`, `build_gap_prompt`, `find_candidate_gaps`, `list_session_gaps`, `update_gap`) using `gemini-3.8-flash` (`LLM_MODEL_SMART`), strict ID validation against Postgres records, corpus-qualified wording enforcement, and non-OA OpenAlex counter-search per gap.
+- Implemented `backend/app/experiment.py` (`build_experiment_prompt`, `plan_experiment_for_gap`, `list_session_experiments`, `update_experiment_plan`) using `gemini-3.8-flash` with full edit/accept/reject support.
+- Wired `POST/GET /sessions/{session_id}/gaps`, `PATCH /gaps/{gap_id}`, `POST /sessions/{session_id}/experiment`, `GET /sessions/{session_id}/experiments`, and `PATCH /experiments/{experiment_id}` in `backend/app/main.py`.
+- Added offline tests in `backend/tests/test_gaps_and_experiment.py`.
+- Updated `docs/decisions.md` and wrote `docs/walkthrough/phase-5.md`.
+
+### Verification
+- `uv run ruff format --check .` and `uv run ruff check .`: passed.
+- `uv run pytest -v`: 31 passed.
+- Live run: `uv run alembic upgrade head` (`0005 -> 0006`), `POST /sessions/1/gaps` (`gemini-3.8-flash`, `prompt_tokens=9711`, `output_tokens=1266`) built a `6x5` matrix (`9/30` covered cells) and proposed `3` corpus-qualified gaps (`2` survived OpenAlex counter-search as `candidate`, `1` flagged `weakened_by_counter_search`); `POST /sessions/1/experiment` (`gemini-3.8-flash`, `prompt_tokens=858`, `output_tokens=680`, `30.54s`) generated experiment `id=1` targeting gap `1` with a 6-step protocol.
+
+### Next
+- Wait for user approval before starting Phase 6 (LangGraph workflow, approvals, React UI, claim graph, and MCP server).

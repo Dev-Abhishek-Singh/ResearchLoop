@@ -103,3 +103,16 @@ Locked in `backend/uv.lock` on 2026-12-14 after checking current docs and PyPI c
 ### 2. Batch classification with code verification and human verdict editing
 - **Choice:** `synthesize_claim_relations()` sends batches of `20` pairs to `settings.llm_model_bulk` (`gemini-3.5-flash-lite`) inside `<<<BEGIN_UNTRUSTED_CLAIM_PAIRS>>>` delimiters, validates output with `RelationBatchDraft`, drops any unknown pair IDs not present in that batch, and stores `user_verdict` (`pending`, `accepted`, `rejected`, `edited`) in `relations` (`PATCH /relations/{id}`).
 - **Why:** Enforces free-tier batch limits, blocks hallucinated graph edges, and lets the user reject or override any LLM label directly.
+
+## 2026-12-14 — Phase 5 Gap Matrix, Counter-Search, and Experiment Planner
+
+### 1. Method x Dataset matrix and corpus-qualified gap wording
+- **Choice:** `find_candidate_gaps()` in `backend/app/gaps.py` makes 1 structured call on `settings.llm_model_smart` (`gemini-3.8-flash`) over verified claims and non-rejected relations, validates all `paper_ids`/`claim_ids`/`relation_ids` against PostgreSQL, builds the full Cartesian matrix stored in `sessions.gap_matrix`, and enforces `"not found in the retrieved corpus of N papers"` wording via `ensure_corpus_qualified_wording()`.
+- **Why:** Prevents unsupported universal novelty claims (`"nobody has done this"`) and keeps every gap tied to explicit matrix evidence (`why_proposed`).
+
+### 2. Non-OA counter-search per gap
+- **Choice:** `run_counter_search()` queries `search_openalex(..., open_access_only=False, max_results=10)` for each gap's `counter_search_query` and checks whether returned titles/abstracts contain meaningful tokens from both `method_name` and `dataset_name`. Matching hits flip the gap status to `weakened_by_counter_search` and store top hits inside `counter_search_result`.
+- **Why:** A paywalled paper still disproves a gap, so counter-search intentionally drops the `is_oa:true` filter while caching OpenAlex queries on disk.
+
+### 3. Editable structured experiment plan
+- **Choice:** `plan_experiment_for_gap()` in `backend/app/experiment.py` makes 1 `gemini-3.8-flash` call for a selected gap and persists `hypothesis`, `baseline`, `independent_variables`, `dependent_variables`, `control_variables`, `dataset`, `metrics`, `procedure`, and `expected_outcome` in `experiments`, editable via `PATCH /experiments/{id}`.
