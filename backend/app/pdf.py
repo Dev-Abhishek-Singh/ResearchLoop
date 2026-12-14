@@ -5,14 +5,16 @@ Pipeline stage: Phase 1 ingestion feeding Phase 2 chunking and Phase 3 quote che
 """
 
 import logging
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Protocol
 
 import httpx
 import pymupdf
 
-from app.schemas import PageText
+from app.schemas import PageText, TextChunk
 
 logger = logging.getLogger(__name__)
 
@@ -260,3 +262,119 @@ def extract_pages(
         return pages
     finally:
         doc.close()
+
+
+class _HasPageText(Protocol):
+    page_number: int
+    text: str
+
+
+def chunk_text(
+    text: str,
+    *,
+    page_number: int,
+    start_chunk_index: int = 0,
+    max_chars: int = 1200,
+    overlap_chars: int = 150,
+) -> list[TextChunk]:
+    """Split a single page's text into overlapping chunks on natural boundaries.
+
+    Args:
+        text: Extracted plain text from a single page.
+        page_number: 1-indexed PDF page number owning this text.
+        start_chunk_index: Starting chunk_index for sequential numbering.
+        max_chars: Maximum character length per chunk.
+        overlap_chars: Target character overlap carried into the next chunk.
+
+    Returns:
+        List of TextChunk items with page_number and contiguous chunk_index values.
+
+    Raises:
+        ValueError: If max_chars <= 0 or overlap_chars is outside [0, max_chars).
+    """
+    if max_chars <= 0:
+        raise ValueError("max_chars must be positive.")
+    if overlap_chars < 0 or overlap_chars >= max_chars:
+        raise ValueError("overlap_chars must satisfy 0 <= overlap_chars < max_chars.")
+
+    cleaned = re.sub(r"\n{3,}", "\n\n", text.strip())
+    if not cleaned:
+        return []
+
+    chunks: list[TextChunk] = []
+    start = 0
+    chunk_index = start_chunk_index
+    text_len = len(cleaned)
+
+    while start < text_len:
+        end = min(start + max_chars, text_len)
+        if end < text_len:
+            end = _find_break_offset(cleaned, start, end)
+
+        snippet = cleaned[start:end].strip()
+        if snippet:
+            chunks.append(
+                TextChunk(
+                    page_number=page_number,
+                    chunk_index=chunk_index,
+                    text=snippet,
+                    char_count=len(snippet),
+                )
+            )
+            chunk_index += 1
+
+        if end >= text_len:
+            break
+
+        next_start = max(start + 1, end - overlap_chars)
+        # Advance overlap start past partial words so chunks begin cleanly.
+        if next_start > start:
+            ws_pos = cleaned.find(" ", next_start, end)
+            if ws_pos != -1 and ws_pos + 1 < end:
+                next_start = ws_pos + 1
+        start = next_start
+
+    return chunks
+
+
+def _find_break_offset(text: str, start: int, end: int) -> int:
+    min_cut = start + max(1, (end - start) // 2)
+    for sep in ("\n\n", ". ", "\n", " "):
+        pos = text.rfind(sep, min_cut, end)
+        if pos != -1:
+            return pos + (len(sep) if sep != " " else 0)
+    return end
+
+
+def chunk_pages(
+    pages: Sequence[_HasPageText],
+    *,
+    max_chars: int = 1200,
+    overlap_chars: int = 150,
+) -> list[TextChunk]:
+    """Chunk an ordered sequence of paper pages while keeping exact page numbers.
+
+    Args:
+        pages: Ordered page objects exposing page_number and text attributes.
+        max_chars: Maximum character length per chunk.
+        overlap_chars: Target character overlap between adjacent chunks on a page.
+
+    Returns:
+        Contiguously indexed list of TextChunk objects across all non-empty pages.
+
+    Raises:
+        ValueError: If max_chars or overlap_chars bounds are invalid.
+    """
+    all_chunks: list[TextChunk] = []
+    next_index = 0
+    for page in pages:
+        page_chunks = chunk_text(
+            page.text,
+            page_number=page.page_number,
+            start_chunk_index=next_index,
+            max_chars=max_chars,
+            overlap_chars=overlap_chars,
+        )
+        all_chunks.extend(page_chunks)
+        next_index += len(page_chunks)
+    return all_chunks
