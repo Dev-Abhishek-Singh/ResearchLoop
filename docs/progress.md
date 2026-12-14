@@ -126,4 +126,29 @@ Status: complete (awaiting user approval before Phase 7).
 - Backend lint/tests (`uv run ruff format --check .`, `uv run ruff check .`, `uv run pytest -v`) and frontend production build (`bun run build`) passed cleanly.
 
 ### Next
-- Wait for user approval before starting Phase 7 (evaluation scripts, ablations, README, and final docs).
+- Proceeded to Phase 7 upon user approval.
+
+## Phase 7: Evaluation Suite, Ablations, README, and Repository Packaging
+Status: complete.
+
+### Implemented
+- `backend/app/report.py`: updated `generate_full_report` and `render_full_report_markdown` so `ablation_no_quote_check` accurately sets `unverified_claims_dropped=0` and disambiguates verified vs. unverified included claims in the Markdown header.
+- `evaluation/questions.json`: curated 12 domain research questions in network intrusion detection and graph representation learning.
+- `evaluation/metrics.py`: implemented `parse_inline_citations`, `evaluate_report_grounding`, `compute_precision_recall_f1`, `compute_cohens_kappa`, and `compute_retrieval_recall` (reusing `normalize_doi` and `normalize_title` from `app.search`).
+- `evaluation/run_ablation.py`: compares `baseline_rag`, `ablation_no_quote_check`, `ablation_no_relations`, and `full` under identical corpus papers and `gemini-3.8-flash`, persisting `evaluation/results/ablation_results.json` and `evaluation/results/ablation_summary.md`.
+- `evaluation/run_retrieval_recall.py`: compares extracted corpus and discovery candidates against OpenAlex `referenced_works` of a published survey (`evaluation/results/retrieval_recall.json`).
+- `evaluation/audit_tools.py`: exports blank blind human-audit CSV templates under `evaluation/labels/` and scores completed sheets via `score-kappa` and `score-relations`.
+- `backend/tests/test_evaluation.py`: added 4 unit tests covering inline citation parsing, F1/kappa math, retrieval recall matching, and end-to-end 4-configuration ablation scoring with fake LLM/embeddings.
+- `README.md`, `docs/decisions.md`, `docs/walkthrough/phase-7.md`: documented problem solved, Mermaid workflow diagram, flat architecture, measured Session 1 ablation/recall results, setup instructions, evaluation commands, and five viva Q&As.
+
+### Verified
+- Live 4-configuration ablation on Session 1 (`uv run python ../evaluation/run_ablation.py --session-id 1`, model `gemini-3.8-flash`, 15 papers / 95 verified / 15 unverified dropped / 234 relations / 3 contradictions / 3 gaps):
+  - `baseline_rag` (`#1`): 7 cited papers, `10/10` (`100.0%`) valid `[Paper, p.]`, `7/10` (`70.0%`) quote-backed pages, `0` contradictions surfaced, no corpus/counter-search provenance (`3277/844` tokens, `56.83s`, `707` words).
+  - `ablation_no_quote_check` (`#4`): 15 cited papers, `38/38` valid `[Paper, p.]`, `35/38` (`92.1%`) quote-backed pages (3 citations landed on unverified-only pages), `3` contradictions surfaced (`16311/2435` tokens, `83.88s`, `2268` words).
+  - `ablation_no_relations` (`#5`): 15 cited papers, `30/30` (`100.0%`) quote-backed pages, `0` contradictions surfaced (`11989/2721` tokens, `79.17s`, `2221` words).
+  - `full` (`#3`): 13 cited papers, `37/37` (`100.0%`) quote-backed pages, `3` contradictions highlighted, full corpus/counter-search provenance (`14481/2219` tokens, `38.50s`, `2011` words).
+- Live survey retrieval recall (`uv run python ../evaluation/run_retrieval_recall.py --session-id 1` against `https://openalex.org/W4376480418`, IEEE Access 2023 GNN-IDS survey, `130` resolved references): `3/130` (`2.31%`) extracted corpus recall, `5/130` (`3.85%`) single-query 69-candidate discovery recall.
+- Audit CSV export (`uv run python ../evaluation/audit_tools.py export --session-id 1 --claim-limit 30 --pair-limit 100`): generated 4 blank human-annotation CSVs in `evaluation/labels/`.
+
+### Next
+- Complete human grading templates in `evaluation/labels/` when ready for viva scoring with `evaluation/audit_tools.py score-kappa` and `score-relations`.

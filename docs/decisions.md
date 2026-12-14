@@ -133,3 +133,17 @@ Locked in `backend/uv.lock` on 2026-12-14 after checking current docs and PyPI c
 - **Choice:** TypeScript React app managed with `bun`, using `@tailwindcss/vite` (`@import "tailwindcss";`) and `@xyflow/react` (`import "@xyflow/react/dist/style.css"`), proxying `/api/*` to FastAPI on `127.0.0.1:8000`.
 - **Why:** Inspecting `node_modules/@xyflow/react/package.json` showed `@xyflow/react` exports `./dist/style.css` rather than `./style.css` in v12.12.1.
 - **Sources checked:** [Tailwind CSS v4 Vite Guide](https://tailwindcss.com/docs/installation/using-vite) and [React Flow Docs](https://reactflow.dev/) (checked 2026-12-14).
+
+## 2026-12-14 — Phase 7 Evaluation Suite, Retrieval Recall, and README
+
+### 1. Reusing persistent non-cached baseline/full reports alongside live ablations (`evaluation/run_ablation.py`)
+- **Choice:** `ensure_ablation_reports` compares all four system configurations on identical extracted papers and smart model (`gemini-3.8-flash`): `baseline_rag`, `ablation_no_quote_check`, `ablation_no_relations`, and `full`, preferring existing persisted DB rows with `latency_seconds > 0` (when `--fresh` is unset) and calling `generate_full_report` cleanly with explicit callable overrides for tests.
+- **Why:** Preserves real uncached API latencies (`baseline_rag` 56.83s, `full` 38.50s, `ablation_no_quote_check` 83.88s, `ablation_no_relations` 79.17s) instead of replacing them with 0.00s `.llm_cache/` replay timings, while allowing deterministic offline tests in `test_evaluation.py`.
+
+### 2. Accurate unverified-claim accounting in ablation #2 (`backend/app/report.py`)
+- **Choice:** When `include_unverified=True`, `generate_full_report` sets `unverified_claims_dropped=0`, counts verified claims separately (`verified_in_run`), and updates the Markdown metadata header to report `Claims Included: N (V verified, U unverified)` rather than claiming dropped claims.
+- **Why:** Avoids misleading metadata inside the `ablation_no_quote_check` report while keeping all verified-only tests invariant.
+
+### 3. Honest survey retrieval recall & blank human-audit CSVs (`evaluation/run_retrieval_recall.py`, `evaluation/audit_tools.py`)
+- **Choice:** Queries OpenAlex `referenced_works` (`W4376480418`, IEEE Access 2023 GNN-IDS survey, 130 resolved references) against both the 15-paper extracted corpus and a 69-candidate discovery pool; exports blank CSVs under `evaluation/labels/` (`claim_audit_template.csv`, `relation_audit_rater1.csv`, `relation_audit_rater2.csv`, `report_rubric_template.csv`) alongside `score-kappa` and `score-relations` CLI subcommands.
+- **Why:** Prevents inventing synthetic human ratings while giving reproducible automated citation, quote-backing, and OpenAlex retrieval benchmarks.
