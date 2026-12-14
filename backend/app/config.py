@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     chunk_max_chars: int = 1200
     chunk_overlap_chars: int = 150
     rag_top_k: int = 12
+    relation_neighbors_k: int = 3
+    relation_batch_size: int = 20
     llm_min_interval_seconds: float = 1.0
     data_dir: Path = ROOT_DIR / "data"
     arxiv_min_interval_seconds: float = 3.0

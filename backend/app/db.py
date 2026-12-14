@@ -79,6 +79,11 @@ class ResearchSession(Base):
         cascade="all, delete-orphan",
         order_by="Claim.id",
     )
+    relations: Mapped[list["ClaimRelation"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="ClaimRelation.id",
+    )
 
 
 class Paper(Base):
@@ -269,6 +274,51 @@ class Claim(Base):
 
     session: Mapped["ResearchSession"] = relationship(back_populates="claims")
     paper: Mapped["Paper"] = relationship(back_populates="claims")
+
+
+class ClaimRelation(Base):
+    """Cross-paper evidence relation connecting two verified claims."""
+
+    __tablename__ = "relations"
+    __table_args__ = (
+        UniqueConstraint(
+            "session_id",
+            "claim_a_id",
+            "claim_b_id",
+            name="uq_session_claim_pair",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        index=True,
+    )
+    claim_a_id: Mapped[int] = mapped_column(
+        ForeignKey("claims.id", ondelete="CASCADE"),
+        index=True,
+    )
+    claim_b_id: Mapped[int] = mapped_column(
+        ForeignKey("claims.id", ondelete="CASCADE"),
+        index=True,
+    )
+    label: Mapped[str] = mapped_column(String(32), index=True)
+    reason: Mapped[str] = mapped_column(Text)
+    similarity: Mapped[float] = mapped_column(Float, default=0.0)
+    user_verdict: Mapped[str] = mapped_column(String(32), default="pending")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    session: Mapped["ResearchSession"] = relationship(back_populates="relations")
+    claim_a: Mapped["Claim"] = relationship(foreign_keys=[claim_a_id])
+    claim_b: Mapped["Claim"] = relationship(foreign_keys=[claim_b_id])
 
 
 def create_db_engine(database_url: str) -> Engine:

@@ -232,3 +232,68 @@ class ExtractClaimsResponse(BaseModel):
     cached_calls: int
     verified_claims: list[ClaimSummary] = Field(default_factory=list)
     rejected_claims: list[ClaimSummary] = Field(default_factory=list)
+
+
+RelationLabel = Literal["supports", "contradicts", "qualifies", "insufficient"]
+UserVerdict = Literal["pending", "accepted", "rejected", "edited"]
+
+
+class ClaimRelationDraft(BaseModel):
+    """Single cross-paper relation classification returned by the LLM."""
+
+    claim_a_id: int
+    claim_b_id: int
+    label: RelationLabel
+    reason: str = Field(min_length=5)
+
+
+class RelationBatchDraft(BaseModel):
+    """Batch response containing relation classifications for up to 20 pairs."""
+
+    relations: list[ClaimRelationDraft] = Field(default_factory=list)
+
+
+class RelateClaimsRequest(BaseModel):
+    """Optional parameters when running Phase 4 cross-paper claim relation synthesis."""
+
+    neighbors_k: int = Field(default=3, ge=1, le=10)
+    batch_size: int = Field(default=20, ge=1, le=20)
+    include_unverified: bool = False
+
+
+class RelationUpdateRequest(BaseModel):
+    """Payload to accept, reject, or edit a stored evidence relation."""
+
+    user_verdict: UserVerdict | None = None
+    label: RelationLabel | None = None
+    reason: str | None = Field(default=None, min_length=5)
+
+
+class RelationDetail(BaseModel):
+    """Evidence relation returned with full claim, quote, and paper metadata."""
+
+    id: int
+    session_id: int
+    label: str
+    reason: str
+    similarity: float
+    user_verdict: str
+    claim_a: ClaimSummary
+    claim_b: ClaimSummary
+
+
+class RelateClaimsResponse(BaseModel):
+    """Summary of cross-paper claim pairing, classification, and contradictions."""
+
+    session_id: int
+    model: str
+    verified_claims_count: int
+    candidate_pairs_count: int
+    batches_sent: int
+    relations_created: int
+    label_counts: dict[str, int]
+    prompt_tokens: int
+    output_tokens: int
+    cached_calls: int
+    contradictions: list[RelationDetail] = Field(default_factory=list)
+    relations: list[RelationDetail] = Field(default_factory=list)
