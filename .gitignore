@@ -1,0 +1,26 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local caches and downloaded artifacts
+.llm_cache/
+data/
+
+# Frontend (Phase 6+)
+frontend/node_modules/
+frontend/dist/
+
+# OS / Editor
+.DS_Store
