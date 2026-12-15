@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     pdf_max_bytes: int = 50 * 1024 * 1024
     scanned_pdf_min_chars: int = 100
     log_level: str = "INFO"
+    cors_origins: str = ""
 
     # Load repo-root .env even when running from backend/, ignoring Compose-only keys.
     model_config = SettingsConfigDict(

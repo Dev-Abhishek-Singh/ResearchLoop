@@ -147,6 +147,26 @@ async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
         engine.dispose()
 
 
+DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://researchloop.developerabhishek.me",
+]
+
+
+def _allowed_cors_origins() -> list[str]:
+    extra = [
+        origin.strip()
+        for origin in Settings().cors_origins.split(",")
+        if origin.strip()
+    ]
+    return list(dict.fromkeys([*DEFAULT_CORS_ORIGINS, *extra]))
+
+
 app = FastAPI(
     title="ResearchLoop",
     version="0.1.0",
@@ -155,12 +175,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:4173",
-        "http://127.0.0.1:4173",
-    ],
+    allow_origins=_allowed_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
