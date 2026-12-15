@@ -1,0 +1,13 @@
+# Add this block to your existing Caddyfile, then reload Caddy.
+
+researchloop.developerabhishek.me {
+	encode gzip zstd
+
+	handle_path /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+}

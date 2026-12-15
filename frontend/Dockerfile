@@ -8,9 +8,13 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build
 
-FROM caddy:2-alpine
+FROM oven/bun:1-alpine
 
-COPY --from=builder /app/dist /srv
-COPY Caddyfile /etc/caddy/Caddyfile
+WORKDIR /app
 
-EXPOSE 80
+COPY --from=builder /app/dist ./dist
+COPY server.ts ./
+
+EXPOSE 3000
+
+CMD ["bun", "run", "server.ts"]
